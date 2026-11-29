@@ -77,7 +77,7 @@ const STORE_KEY = 'garage-log-v1';
 // Replaced with a date + commit id by the GitHub deploy workflow on every push.
 const APP_VERSION = '__BUILD__';
 const VERSION_KEY = 'garage-log-version';
-const PERSIST = ['lib', 'custom', 'favs', 'history', 'items', 'nextId', 'startedAt', 'restDefault', 'restEnd', 'restTotal', 'recents', 'open', 'logDate', 'workoutName'];
+const PERSIST = ['lib', 'custom', 'favs', 'history', 'items', 'nextId', 'startedAt', 'restDefault', 'restEnd', 'restTotal', 'recents', 'open', 'logDate', 'workoutName', 'editingId', 'editOrig'];
 const nameOf = (e) => e.equip + ' ' + e.base;
 const TITLES = { equip: 'Add exercise', exercise: 'Pick exercise', variation: 'Any variation?' };
 const STEPS = { equip: 'Step 1 of 3 · Equipment', exercise: 'Step 2 of 3', variation: 'Step 3 of 3' };
@@ -257,6 +257,38 @@ class App extends Component {
     }
     this.setState(patch);
   }
+  ask(c) { this.setState({ confirm: c }); }
+  startEdit(h) {
+    const s = this.state;
+    if (s.items.length && s.editingId !== h.id) {
+      this.ask({ title: 'Workout in progress', body: 'Finish or clear your current workout in Log before editing a saved one.', ok: 'OK', single: true });
+      return;
+    }
+    let id = s.nextId;
+    const items = h.items.map((x) => ({ id: id++, equip: x.equip, base: x.base, vars: x.vars.slice(), group: x.group, lastText: '',
+      sets: x.sets.map((st) => ({ w: st.w, r: st.r, done: true, fail: !!st.fail, tempo: !!st.tempo })) }));
+    this.setState({ items: items, nextId: id, startedAt: null, tab: 'log', histOpen: null, histConfirm: false, open: {}, restEnd: null,
+      editingId: h.id, editOrig: { at: h.at, mins: h.mins === undefined ? null : h.mins },
+      logDate: dayKey(h.at) === dayKey(Date.now()) ? null : dayKey(h.at), workoutName: h.title || '' });
+  }
+  endEdit(patch) {
+    const id = this.state.editingId;
+    this.setState(Object.assign({ items: [], editingId: null, editOrig: null, logDate: null, workoutName: '', startedAt: null,
+      open: {}, restEnd: null, tab: 'history', histView: 'workouts', histOpen: id }, patch || {}));
+  }
+  askCancelEdit() {
+    this.ask({ title: 'Discard changes?', body: 'Your edits to this workout will be lost. The saved version stays as it was.',
+      ok: 'Discard', cancel: 'Keep editing', danger: true, action: () => this.endEdit() });
+  }
+  askDeleteWorkout(h) {
+    this.ask({ title: 'Delete this workout?', body: (h.title || 'This workout') + ' on ' + fullDate(h.at) + ' will be removed from History, Progress and your records. This can\'t be undone.',
+      ok: 'Delete workout', cancel: 'Cancel', danger: true,
+      action: () => {
+        const patch = { history: this.state.history.filter((x) => x.id !== h.id), histOpen: null, histConfirm: false };
+        if (this.state.editingId === h.id) this.endEdit(Object.assign(patch, { histOpen: null }));
+        else this.setState(patch);
+      } });
+  }
   loadWorkout(h) {
     const s = this.state;
     let id = s.nextId;
@@ -349,6 +381,11 @@ class App extends Component {
   }
   finish() {
     const s = this.state;
+    if (s.editingId && !s.items.length) {
+      const h = s.history.find((x) => x.id === s.editingId);
+      if (h) this.askDeleteWorkout(h); else this.endEdit({ histOpen: null });
+      return;
+    }
     if (!s.items.length) return;
     const anyDone = s.items.some((it) => it.sets.some((x) => x.done));
     const items = s.items.map((it) => ({ equip: it.equip, base: it.base, vars: it.vars.slice(), group: it.group,
@@ -361,6 +398,14 @@ class App extends Component {
     const mins = past ? null : (s.startedAt ? Math.max(1, Math.round((Date.now() - s.startedAt) / 60000)) : 1);
     const at = past ? fromDayKey(s.logDate) : Date.now();
     const title = (s.workoutName || '').trim() || (top.length ? top.join(' & ') : 'Workout');
+    if (s.editingId) {
+      const o = s.editOrig || { at: Date.now(), mins: null };
+      const sameDay = (s.logDate || dayKey(Date.now())) === dayKey(o.at);
+      const entry = { id: s.editingId, at: sameDay ? o.at : at, title: title, mins: o.mins, items: items };
+      const rest = s.history.filter((x) => x.id !== s.editingId);
+      this.endEdit({ history: rest.concat([entry]).sort((a, b) => b.at - a.at), histOpen: s.editingId });
+      return;
+    }
     const history = [{ id: 'w' + Date.now(), at: at, title: title, mins: mins, items: items }].concat(s.history).sort((a, b) => b.at - a.at);
     this.setState({ history: history, items: [], startedAt: null, open: {}, tab: 'history', histView: 'workouts', restEnd: null,
       logDate: null, workoutName: '' });
@@ -587,6 +632,17 @@ class App extends Component {
       hdRepeat: () => { if (this.state.items.length && !this.state.histConfirm) this.setState({ histConfirm: true }); else this.loadWorkout(hd); },
       hdCancelConfirm: go({ histConfirm: false }),
       dragMove: (e) => this.dragMove(e), dragEnd: () => this.dragEnd(),
+      isEditing: !!s.editingId, finishLabel: s.editingId ? 'Save' : 'Finish', listTop: s.editingId ? 128 : 84,
+      cancelEdit: () => this.askCancelEdit(),
+      hdEdit: () => this.startEdit(hd), hdDelete: () => this.askDeleteWorkout(hd),
+      showBanner: s.tab !== 'log' && (items.length > 0 || (restActive && restLeft > 0)),
+      contentBottom: s.tab !== 'log' && (items.length > 0 || (restActive && restLeft > 0)) ? 128 : 72,
+      confirmOpen: !!s.confirm, cTitle: s.confirm ? s.confirm.title : '', cBody: s.confirm ? s.confirm.body : '',
+      cOk: s.confirm ? s.confirm.ok : '', cCancel: s.confirm ? (s.confirm.cancel || 'Cancel') : '',
+      cSingle: !!(s.confirm && s.confirm.single), cDanger: !!(s.confirm && s.confirm.danger),
+      cOkBg: s.confirm && s.confirm.danger ? '#D93B3B' : '#F2621F', cOkColor: s.confirm && s.confirm.danger ? '#FFFFFF' : '#111315',
+      cDismiss: go({ confirm: null }),
+      cConfirm: () => { const c = this.state.confirm; this.setState({ confirm: null }); if (c && c.action) c.action(); },
       isLog: s.tab === 'log', isLibrary: s.tab === 'library', isHistory: s.tab === 'history', notLog: s.tab !== 'log',
       logTabColor: tabColor('log'), libTabColor: tabColor('library'), histTabColor: tabColor('history'),
       goLog: go({ tab: 'log' }), goLibrary: go({ tab: 'library' }), goHistory: go({ tab: 'history' }),
@@ -600,7 +656,7 @@ class App extends Component {
       workoutName: s.workoutName || '', onWorkoutName: (e) => this.setState({ workoutName: e.target.value }),
       namePlaceholder: s.logDate && s.logDate !== dayKey(now) ? 'Workout' : "Today's Workout",
       logStatus: items.length ? 'In progress · ' + items.length + ' exercise' + (items.length > 1 ? 's' : '') : 'Ready when you are',
-      bannerText: restActive && restLeft > 0 ? 'Resting · ' + mmss(restLeft) : items.length ? 'Workout in progress · ' + items.length + ' exercise' + (items.length > 1 ? 's' : '') : 'No workout running',
+      bannerText: restActive && restLeft > 0 ? 'Resting · ' + mmss(restLeft) : s.editingId ? 'Editing a saved workout' : items.length ? 'Workout in progress · ' + items.length + ' exercise' + (items.length > 1 ? 's' : '') : 'No workout running',
       bannerCta: items.length ? 'Resume' : 'Start',
       finish: () => this.finish(),
       libQuery: s.libQuery, onLibSearch: (e) => this.setState({ libQuery: e.target.value }),
@@ -708,10 +764,17 @@ App.prototype.render = function () {
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6B747D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M4 20h4L19 9l-4-4L4 16z"></path><path d="M13.5 6.5l4 4"></path></svg>
       </label>
     </div>
-    <button onClick=${v.finish} style="min-height:44px;padding:0 16px;border-radius:12px;background:#2A2E34;font-size:15px;font-weight:600">Finish</button>
+    <button onClick=${v.finish} style="min-height:44px;padding:0 16px;border-radius:12px;background:${v.isEditing ? '#F2621F' : '#2A2E34'};color:${v.isEditing ? '#111315' : '#F2F4F5'};font-size:15px;font-weight:700">${v.finishLabel}</button>
   </div>
+  ${v.isEditing ? html`
+    <div style="position:absolute;top:84px;left:0;right:0;height:44px;padding:0 4px 0 16px;background:#2A1A10;border-bottom:1px solid #3A2A22;display:flex;align-items:center;gap:8px">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#F2621F" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M4 20h4L19 9l-4-4L4 16z"></path></svg>
+      <span style="flex:1;font-size:14px;font-weight:600">Editing a saved workout</span>
+      <button onClick=${v.cancelEdit} style="min-height:44px;padding:0 12px;font-size:14px;font-weight:700;color:#F2621F">Cancel</button>
+    </div>
+  ` : null}
 
-  <div style="position:absolute;top:84px;bottom:calc(168px + var(--sab));left:0;right:0;overflow-y:auto;padding:16px 16px 96px;display:flex;flex-direction:column;gap:14px">
+  <div style="position:absolute;top:${v.listTop}px;bottom:calc(168px + var(--sab));left:0;right:0;overflow-y:auto;padding:16px 16px 96px;display:flex;flex-direction:column;gap:14px">
     ${v.isEmpty ? html`
       <div style="margin-top:120px;text-align:center;display:flex;flex-direction:column;gap:8px;align-items:center">
         <div style="font-size:18px;font-weight:600">No exercises yet</div>
@@ -896,7 +959,7 @@ App.prototype.render = function () {
   ` : null}
 
   ${v.isLibrary ? html`
-    <div style="position:absolute;top:84px;bottom:calc(128px + var(--sab));left:0;right:0;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px">
+    <div style="position:absolute;top:84px;bottom:calc(${v.contentBottom}px + var(--sab));left:0;right:0;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px">
       <label for="lib-search" style="position:absolute;left:-9999px">Search library</label>
       <input id="lib-search" value=${v.libQuery} onInput=${v.onLibSearch} placeholder="Search library" style="width:100%;height:48px;flex:none;border-radius:12px;border:1px solid #3A4048;background:#1C1F23;padding:0 14px;font-size:16px;outline-color:#F2621F" />
       <div style="display:flex;gap:8px;overflow-x:auto;flex:none;margin:0 -16px;padding:0 16px 4px">
@@ -958,7 +1021,7 @@ App.prototype.render = function () {
   ` : null}
 
   ${v.isHistory ? html`
-    <div style="position:absolute;top:84px;bottom:calc(128px + var(--sab));left:0;right:0;overflow-y:auto;padding:12px 16px 16px;display:flex;flex-direction:column;gap:12px">
+    <div style="position:absolute;top:84px;bottom:calc(${v.contentBottom}px + var(--sab));left:0;right:0;overflow-y:auto;padding:12px 16px 16px;display:flex;flex-direction:column;gap:12px">
       <div role="tablist" style="display:flex;gap:4px;padding:4px;border-radius:14px;background:#1C1F23;border:1px solid #2C3137;flex:none">
         ${v.isWorkouts ? html`<button role="tab" aria-selected="true" style="flex:1;min-height:40px;border-radius:10px;background:#F2621F;color:#111315;font-size:15px;font-weight:700">Workouts</button>` : null}
         ${v.notWorkouts ? html`<button role="tab" onClick=${v.showWorkouts} style="flex:1;min-height:40px;border-radius:10px;color:#C3C9CF;font-size:15px;font-weight:600">Workouts</button>` : null}
@@ -1069,7 +1132,7 @@ App.prototype.render = function () {
     </div>
   ` : null}
 
-  ${v.notLog ? html`
+  ${v.showBanner ? html`
     <button onClick=${v.goLog} style="position:absolute;left:12px;right:12px;bottom:calc(80px + var(--sab));height:44px;border-radius:12px;background:#2A1A10;border:1px solid #F2621F;display:flex;align-items:center;gap:10px;padding:0 14px;text-align:left">
       <span style="width:8px;height:8px;border-radius:4px;background:#F2621F;flex:none"></span>
       <span style="flex:1;font-size:14px;font-weight:600">${v.bannerText}</span>
@@ -1208,6 +1271,16 @@ App.prototype.render = function () {
           </div>
         ` : null}
         ${v.hdNoConfirm ? html`
+          <div style="display:flex;gap:10px">
+            <button class="chip" style="flex:1;min-height:48px;border-radius:14px;display:flex;align-items:center;justify-content:center;gap:8px" onClick=${v.hdEdit}>
+              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"></path></svg>
+              Edit
+            </button>
+            <button onClick=${v.hdDelete} style="flex:1;min-height:48px;border-radius:14px;border:1px solid #5A2A2A;color:#FF8A80;font-size:15px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px">
+              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"></path></svg>
+              Delete
+            </button>
+          </div>
           <button onClick=${v.hdRepeat} style="width:100%;min-height:56px;border-radius:16px;background:#F2621F;color:#111315;font-size:17px;font-weight:700">Repeat this workout</button>
         ` : null}
       </div>
@@ -1359,6 +1432,24 @@ App.prototype.render = function () {
           <button onClick=${v.confirmAdd} style="width:100%;height:56px;border-radius:16px;background:#F2621F;color:#111315;font-size:17px;font-weight:700">${v.addBtnLabel}</button>
         </div>
       ` : null}
+    </div>
+  ` : null}
+  ${v.confirmOpen ? html`
+    <div style="position:absolute;inset:0;z-index:40;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;padding:24px">
+      <div role="alertdialog" aria-modal="true" aria-label=${v.cTitle} style="width:100%;max-width:340px;background:#1C1F23;border:1px solid #2C3137;border-radius:20px;box-shadow:0 20px 50px rgba(0,0,0,.6);padding:20px;display:flex;flex-direction:column;gap:16px">
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <span style="font-size:19px;font-weight:700">${v.cTitle}</span>
+          <span style="font-size:15px;color:#C3C9CF;line-height:1.45">${v.cBody}</span>
+        </div>
+        ${v.cSingle ? html`
+          <button onClick=${v.cDismiss} style="min-height:50px;border-radius:14px;background:#F2621F;color:#111315;font-size:16px;font-weight:700">${v.cOk}</button>
+        ` : html`
+          <div style="display:flex;gap:10px">
+            <button class="chip" style="flex:1;min-height:50px;border-radius:14px" onClick=${v.cDismiss}>${v.cCancel}</button>
+            <button onClick=${v.cConfirm} style="flex:1;min-height:50px;border-radius:14px;background:${v.cOkBg};color:${v.cOkColor};font-size:15px;font-weight:700">${v.cOk}</button>
+          </div>
+        `}
+      </div>
     </div>
   ` : null}
   ${v.updateReady ? html`
