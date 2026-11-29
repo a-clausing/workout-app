@@ -64,6 +64,8 @@ const rel = (at) => {
   if (n < 7) return n + ' days ago';
   return new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 };
+const dayKey = (at) => { const d = new Date(at); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const fromDayKey = (k) => { const p = k.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2], 12, 0, 0).getTime(); };
 const fullDate = (at) => new Date(at).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 const summary = (sets) => {
   const w0 = sets.length ? sets[0].w : 0;
@@ -75,7 +77,7 @@ const STORE_KEY = 'garage-log-v1';
 // Replaced with a date + commit id by the GitHub deploy workflow on every push.
 const APP_VERSION = '__BUILD__';
 const VERSION_KEY = 'garage-log-version';
-const PERSIST = ['lib', 'custom', 'favs', 'history', 'items', 'nextId', 'startedAt', 'restDefault', 'restEnd', 'restTotal', 'recents', 'open'];
+const PERSIST = ['lib', 'custom', 'favs', 'history', 'items', 'nextId', 'startedAt', 'restDefault', 'restEnd', 'restTotal', 'recents', 'open', 'logDate', 'workoutName'];
 const nameOf = (e) => e.equip + ' ' + e.base;
 const TITLES = { equip: 'Add exercise', exercise: 'Pick exercise', variation: 'Any variation?' };
 const STEPS = { equip: 'Step 1 of 3 · Equipment', exercise: 'Step 2 of 3', variation: 'Step 3 of 3' };
@@ -101,6 +103,11 @@ class App extends Component {
       if (raw) {
         const d = JSON.parse(raw);
         PERSIST.forEach((k) => { if (d[k] !== undefined) this.state[k] = d[k]; });
+        // Repair: early builds saved real workouts with a 'sample-' id prefix.
+        this.state.history = (this.state.history || []).map((h) => {
+          const m = /^sample-h(\d{10,})$/.exec(String(h.id));
+          return m ? Object.assign({}, h, { id: 'w' + m[1] }) : h;
+        });
       }
     } catch (err) {}
   }
@@ -350,9 +357,13 @@ class App extends Component {
     const count = {};
     items.forEach((it) => { const m = this.muscleOf(it); if (m) count[m] = (count[m] || 0) + it.sets.length; });
     const top = Object.keys(count).sort((a, b) => count[b] - count[a]).slice(0, 2);
-    const mins = s.startedAt ? Math.max(1, Math.round((Date.now() - s.startedAt) / 60000)) : 1;
-    this.setState({ history: [{ id: 'sample-h' + Date.now(), at: Date.now(), title: top.length ? top.join(' & ') : 'Workout', mins: mins, items: items }].concat(s.history),
-      items: [], startedAt: null, open: {}, tab: 'history', histView: 'workouts', restEnd: null });
+    const past = !!s.logDate && s.logDate !== dayKey(Date.now());
+    const mins = past ? null : (s.startedAt ? Math.max(1, Math.round((Date.now() - s.startedAt) / 60000)) : 1);
+    const at = past ? fromDayKey(s.logDate) : Date.now();
+    const title = (s.workoutName || '').trim() || (top.length ? top.join(' & ') : 'Workout');
+    const history = [{ id: 'w' + Date.now(), at: at, title: title, mins: mins, items: items }].concat(s.history).sort((a, b) => b.at - a.at);
+    this.setState({ history: history, items: [], startedAt: null, open: {}, tab: 'history', histView: 'workouts', restEnd: null,
+      logDate: null, workoutName: '' });
   }
   upd(id, fn) { this.setState({ items: this.state.items.map((it) => (it.id === id ? fn(it) : it)) }); }
   updSet(id, i, patch) {
@@ -533,7 +544,7 @@ class App extends Component {
     if (hd) {
       let n = 0, vol = 0;
       hd.items.forEach((it) => it.sets.forEach((st) => { n++; vol += st.w * st.r; }));
-      hdMeta = hd.mins + ' min · ' + n + (n === 1 ? ' set' : ' sets') + (vol ? ' · ' + vol.toLocaleString('en-US') + ' lb volume' : '');
+      hdMeta = (hd.mins ? hd.mins + ' min · ' : '') + n + (n === 1 ? ' set' : ' sets') + (vol ? ' · ' + vol.toLocaleString('en-US') + ' lb volume' : '');
       hdExercises = hd.items.map((it) => {
         const mem = it.group ? hd.items.filter((x) => x.group === it.group) : [];
         const code = it.group ? it.group + (mem.indexOf(it) + 1) : '';
@@ -579,6 +590,15 @@ class App extends Component {
       isLog: s.tab === 'log', isLibrary: s.tab === 'library', isHistory: s.tab === 'history', notLog: s.tab !== 'log',
       logTabColor: tabColor('log'), libTabColor: tabColor('library'), histTabColor: tabColor('history'),
       goLog: go({ tab: 'log' }), goLibrary: go({ tab: 'library' }), goHistory: go({ tab: 'history' }),
+      logDateVal: s.logDate || dayKey(now), todayVal: dayKey(now),
+      isPast: !!s.logDate && s.logDate !== dayKey(now),
+      dateLabel: s.logDate && s.logDate !== dayKey(now) ? fullDate(fromDayKey(s.logDate)) + ' · Past workout'
+        : 'Today' + (items.length ? ' · ' + items.length + ' exercise' + (items.length > 1 ? 's' : '') : ''),
+      dateColor: s.logDate && s.logDate !== dayKey(now) ? '#F2621F' : '#9AA3AB',
+      onLogDate: (e) => { const val = e.target.value; this.setState({ logDate: !val || val === dayKey(Date.now()) ? null : (val > dayKey(Date.now()) ? null : val) }); },
+      openDatePicker: (e) => { try { e.currentTarget.showPicker(); } catch (err) {} },
+      workoutName: s.workoutName || '', onWorkoutName: (e) => this.setState({ workoutName: e.target.value }),
+      namePlaceholder: s.logDate && s.logDate !== dayKey(now) ? 'Workout' : "Today's Workout",
       logStatus: items.length ? 'In progress · ' + items.length + ' exercise' + (items.length > 1 ? 's' : '') : 'Ready when you are',
       bannerText: restActive && restLeft > 0 ? 'Resting · ' + mmss(restLeft) : items.length ? 'Workout in progress · ' + items.length + ' exercise' + (items.length > 1 ? 's' : '') : 'No workout running',
       bannerCta: items.length ? 'Resume' : 'Start',
@@ -590,7 +610,7 @@ class App extends Component {
       history: s.history.map((h) => {
         let n = 0;
         h.items.forEach((it) => { n += it.sets.length; });
-        return { date: rel(h.at) === 'today' ? 'Today · ' + fullDate(h.at) : fullDate(h.at), title: h.title, meta: h.mins + ' min · ' + n + (n === 1 ? ' set' : ' sets'),
+        return { date: rel(h.at) === 'today' ? 'Today · ' + fullDate(h.at) : fullDate(h.at), title: h.title, meta: (h.mins ? h.mins + ' min · ' : '') + n + (n === 1 ? ' set' : ' sets'),
           open: go({ histOpen: h.id, histConfirm: false }),
           lines: h.items.map((it) => {
             const mem = it.group ? h.items.filter((x) => x.group === it.group) : [];
@@ -676,9 +696,17 @@ App.prototype.render = function () {
   ` : null}
   ${v.isLog ? html`
   <div style="height:84px;padding:16px 16px 12px;display:flex;align-items:flex-end;justify-content:space-between;border-bottom:1px solid #22262B">
-    <div style="display:flex;flex-direction:column;gap:4px">
-      <span style="font-size:12px;color:#9AA3AB;font-weight:600;letter-spacing:.06em;text-transform:uppercase">${v.logStatus}</span>
-      <h1 style="margin:0;font-size:26px;font-weight:700">Today's Workout</h1>
+    <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:0;margin-right:10px">
+      <label style="position:relative;align-self:flex-start;display:flex;align-items:center;gap:5px;min-height:28px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:${v.dateColor};cursor:pointer">
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path d="M3 10h18M8 3v4M16 3v4"></path></svg>
+        ${v.dateLabel}
+        <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+        <input type="date" aria-label="Workout date" value=${v.logDateVal} max=${v.todayVal} onInput=${v.onLogDate} onChange=${v.onLogDate} onClick=${v.openDatePicker} style="position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:16px" />
+      </label>
+      <label style="display:flex;align-items:center;gap:8px;min-width:0">
+        <input class="titleInput" aria-label="Workout name" value=${v.workoutName} onInput=${v.onWorkoutName} placeholder=${v.namePlaceholder} maxLength="40" enterKeyHint="done" />
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6B747D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M4 20h4L19 9l-4-4L4 16z"></path><path d="M13.5 6.5l4 4"></path></svg>
+      </label>
     </div>
     <button onClick=${v.finish} style="min-height:44px;padding:0 16px;border-radius:12px;background:#2A2E34;font-size:15px;font-weight:600">Finish</button>
   </div>
