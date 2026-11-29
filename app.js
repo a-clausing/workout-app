@@ -117,11 +117,34 @@ class App extends Component {
     this.saveTimer = setTimeout(() => this.save(), 250);
   }
   exportData() {
-    const blob = new Blob([JSON.stringify(this.snapshot(), null, 1)], { type: 'application/json' });
     const name = 'garage-log-backup-' + new Date().toISOString().slice(0, 10) + '.json';
-    const file = typeof File !== 'undefined' ? new File([blob], name, { type: 'application/json' }) : null;
+    this.download(JSON.stringify(this.snapshot(), null, 1), name, 'application/json', 'Garage Log backup');
+  }
+  exportCsv() {
+    // One row per set, oldest workout first, so it opens cleanly in Sheets/Excel/Numbers.
+    const cell = (x) => {
+      const t = x === null || x === undefined ? '' : String(x);
+      return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+    };
+    const pad = (n) => String(n).padStart(2, '0');
+    const rows = [['Date', 'Time', 'Workout', 'Duration (min)', 'Exercise', 'Equipment', 'Variation', 'Muscle', 'Superset', 'Set', 'Weight (lb)', 'Reps', 'To failure', 'Tempo']];
+    this.state.history.slice().sort((a, b) => a.at - b.at).forEach((h) => {
+      const d = new Date(h.at);
+      const date = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+      const time = pad(d.getHours()) + ':' + pad(d.getMinutes());
+      (h.items || []).forEach((it) => (it.sets || []).forEach((st, i) => {
+        rows.push([date, time, h.title, h.mins, it.base, it.equip, (it.vars || []).join(' / '), this.muscleOf(it) || '',
+          it.group || '', i + 1, st.w, st.r, st.fail ? 'Yes' : '', st.tempo ? 'Yes' : '']);
+      }));
+    });
+    const name = 'garage-log-workouts-' + new Date().toISOString().slice(0, 10) + '.csv';
+    this.download('\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n', name, 'text/csv', 'Garage Log workouts');
+  }
+  download(text, name, type, title) {
+    const blob = new Blob([text], { type: type });
+    const file = typeof File !== 'undefined' ? new File([blob], name, { type: type }) : null;
     if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
-      navigator.share({ files: [file], title: 'Garage Log backup' }).catch(() => {});
+      navigator.share({ files: [file], title: title }).catch(() => {});
       return;
     }
     const url = URL.createObjectURL(blob);
@@ -548,7 +571,7 @@ class App extends Component {
       histEmpty: s.history.length === 0, hasSample: s.history.some((h) => String(h.id).indexOf('sample-') === 0),
       loadSample: () => this.setState({ history: mkSample().concat(this.state.history).sort((a, b) => b.at - a.at) }),
       removeSample: () => this.setState({ history: this.state.history.filter((h) => String(h.id).indexOf('sample-') !== 0) }),
-      exportData: () => this.exportData(), pickImport: (e) => this.pickImport(e),
+      exportData: () => this.exportData(), exportCsv: () => this.exportCsv(), pickImport: (e) => this.pickImport(e),
       importPending: !!s.importPending, importError: s.importError,
       importWhen: s.importPending ? new Date(s.importPending.savedAt || Date.now()).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '',
       importCount: s.importPending ? s.importPending.history.length + ' workout' + (s.importPending.history.length === 1 ? '' : 's') : '',
@@ -1033,6 +1056,7 @@ App.prototype.render = function () {
             </div>
           `}
           ${v.importError ? html`<span style="font-size:13px;color:#FF8A80">${v.importError}</span>` : null}
+          ${v.histEmpty ? null : html`<button class="chip" onClick=${v.exportCsv}>Export workouts (CSV)</button>`}
           ${v.hasSample ? html`<button class="chip" onClick=${v.removeSample}>Remove sample workouts</button>` : null}
           <span style="font-size:12px;color:#9AA3AB">${v.storageNote}</span>
           <span style="font-size:12px;color:#6B747D">${v.versionText}</span>
