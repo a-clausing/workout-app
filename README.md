@@ -20,21 +20,31 @@ Use **History → Progress → Your data → Export backup** now and then. Clear
 
 ## Hosting on GitHub Pages
 
-Settings → Pages → *Build and deployment* → Source: **Deploy from a branch** → Branch: `main`, folder `/ (root)` → Save. The site appears at `https://<username>.github.io/<repo>/` within a minute or two.
+One-time setup: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+
+After that, every push to `main` runs `.github/workflows/deploy.yml`. It stamps a new version (date + commit id) into the app and publishes it to `https://<username>.github.io/<repo>/`.
+
+## Updates
+
+Installed copies check for a new version when opened, when brought back to the foreground, and every 30 minutes.
+
+- **If the app is open when an update lands:** an *Update found* notice asks you to close and reopen when you're ready. There's also a *Restart now* button. Your workout is saved either way.
+- **The next time it opens on the new version:** an *App updated* notice confirms you're on the latest version.
+
+The current version is shown at the bottom of **History → Progress → Your data**.
 
 ## Making changes
 
-There's no build step: edit the files and push.
+There's no build step: edit the files and push. Versioning is automatic.
 
 | File | What it is |
 | --- | --- |
-| `index.html` | Page shell, app meta tags, service worker registration |
-| `app.js` | The whole app: data, logic, and screens (Preact + htm) |
+| `index.html` | Page shell and app meta tags |
+| `app.js` | The whole app: data, logic, screens, update notices (Preact + htm) |
 | `style.css` | Shared styles |
-| `sw.js` | Offline cache |
+| `sw.js` | Offline cache and update handling |
 | `manifest.webmanifest`, `icons/` | Home-screen app name and icon |
 | `vendor/htm-preact.js` | Preact + htm, bundled so the app needs no internet |
+| `.github/workflows/deploy.yml` | Version stamp + GitHub Pages deploy |
 
-**After changing any file, bump `VERSION` in `sw.js`** (e.g. `garage-log-v2`). Otherwise phones keep serving the old cached copy.
-
-To try it locally: `python3 -m http.server` in this folder, then open http://localhost:8000.
+To try it locally: `python3 -m http.server` in this folder, then open http://localhost:8000. Locally the version shows as `dev`.

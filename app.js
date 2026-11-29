@@ -72,6 +72,9 @@ const summary = (sets) => {
 };
 const mmss = (sec) => Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
 const STORE_KEY = 'garage-log-v1';
+// Replaced with a date + commit id by the GitHub deploy workflow on every push.
+const APP_VERSION = '__BUILD__';
+const VERSION_KEY = 'garage-log-version';
 const PERSIST = ['lib', 'custom', 'favs', 'history', 'items', 'nextId', 'startedAt', 'restDefault', 'restEnd', 'restTotal', 'recents', 'open'];
 const nameOf = (e) => e.equip + ' ' + e.base;
 const TITLES = { equip: 'Add exercise', exercise: 'Pick exercise', variation: 'Any variation?' };
@@ -92,6 +95,7 @@ class App extends Component {
       ]
     };
     this.state.importPending = null; this.state.importError = ''; this.state.persisted = false;
+    this.state.updateReady = false; this.state.justUpdated = false;
     try {
       const raw = localStorage.getItem(STORE_KEY);
       if (raw) {
@@ -147,7 +151,49 @@ class App extends Component {
     PERSIST.forEach((k) => { if (d[k] !== undefined) patch[k] = d[k]; });
     this.setState(patch);
   }
+  checkVersion() {
+    try {
+      const prev = localStorage.getItem(VERSION_KEY);
+      localStorage.setItem(VERSION_KEY, APP_VERSION);
+      if (prev && prev !== APP_VERSION) {
+        this.setState({ justUpdated: true });
+        this.updTimer = setTimeout(() => this.setState({ justUpdated: false }), 8000);
+      }
+    } catch (err) {}
+  }
+  setupUpdates() {
+    if (!('serviceWorker' in navigator)) return;
+    const hadController = !!navigator.serviceWorker.controller;
+    const watch = (w) => {
+      if (!w) return;
+      const done = () => { if (w.state === 'installed' && navigator.serviceWorker.controller) this.setState({ updateReady: true }); };
+      done();
+      w.addEventListener('statechange', done);
+    };
+    navigator.serviceWorker.register('sw.js').then((reg) => {
+      this.reg = reg;
+      if (reg.waiting && hadController) this.setState({ updateReady: true });
+      watch(reg.installing);
+      reg.addEventListener('updatefound', () => watch(reg.installing));
+      const check = () => { reg.update().catch(() => {}); };
+      this.updInterval = setInterval(check, 30 * 60 * 1000);
+      this.onShow = () => { if (document.visibilityState === 'visible') check(); };
+      document.addEventListener('visibilitychange', this.onShow);
+    }).catch(() => {});
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (this.restarting) window.location.reload();
+    });
+  }
+  restartNow() {
+    this.save();
+    const w = this.reg && this.reg.waiting;
+    if (!w) { window.location.reload(); return; }
+    this.restarting = true;
+    w.postMessage({ type: 'SKIP_WAITING' });
+  }
   componentDidMount() {
+    this.checkVersion();
+    this.setupUpdates();
     this.tick = setInterval(() => {
       const e = this.state.restEnd;
       if (!e) { this.buzzed = false; return; }
@@ -507,6 +553,10 @@ class App extends Component {
       importWhen: s.importPending ? new Date(s.importPending.savedAt || Date.now()).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '',
       importCount: s.importPending ? s.importPending.history.length + ' workout' + (s.importPending.history.length === 1 ? '' : 's') : '',
       cancelImport: go({ importPending: null }), confirmImport: () => this.confirmImport(),
+      updateReady: s.updateReady, justUpdated: s.justUpdated && !s.updateReady,
+      dismissUpdate: go({ updateReady: false }), dismissUpdated: go({ justUpdated: false }),
+      restartNow: () => this.restartNow(),
+      versionText: 'Version ' + (APP_VERSION.indexOf('BUILD') >= 0 ? 'dev' : APP_VERSION),
       storageNote: s.persisted ? 'Storage is marked as persistent on this device.' : 'Tip: add the app to your home screen so your phone keeps its data.',
       restActive: restActive, restRunning: restActive && restLeft > 0, restDone: restActive && restLeft === 0,
       restText: mmss(restLeft), restPct: s.restTotal ? Math.round(restLeft / s.restTotal * 100) : 0,
@@ -985,6 +1035,7 @@ App.prototype.render = function () {
           ${v.importError ? html`<span style="font-size:13px;color:#FF8A80">${v.importError}</span>` : null}
           ${v.hasSample ? html`<button class="chip" onClick=${v.removeSample}>Remove sample workouts</button>` : null}
           <span style="font-size:12px;color:#9AA3AB">${v.storageNote}</span>
+          <span style="font-size:12px;color:#6B747D">${v.versionText}</span>
         </div>
       ` : null}
     </div>
@@ -1280,6 +1331,33 @@ App.prototype.render = function () {
           <button onClick=${v.confirmAdd} style="width:100%;height:56px;border-radius:16px;background:#F2621F;color:#111315;font-size:17px;font-weight:700">${v.addBtnLabel}</button>
         </div>
       ` : null}
+    </div>
+  ` : null}
+  ${v.updateReady ? html`
+    <div role="status" style="position:absolute;top:12px;left:12px;right:12px;z-index:50;background:#1C1F23;border:1px solid #F2621F;border-radius:16px;box-shadow:0 12px 32px rgba(0,0,0,.6);padding:14px 8px 12px 16px;display:flex;flex-direction:column;gap:10px">
+      <div style="display:flex;align-items:flex-start;gap:10px">
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#F2621F" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex:none;margin-top:1px"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"></path></svg>
+        <div style="flex:1;display:flex;flex-direction:column;gap:3px">
+          <span style="font-size:16px;font-weight:700">Update found</span>
+          <span style="font-size:14px;color:#C3C9CF;line-height:1.4">Close the app when you're ready and reopen it to get the latest version. Your workout is saved.</span>
+        </div>
+        <button aria-label="Dismiss" onClick=${v.dismissUpdate} style="width:44px;height:44px;flex:none;margin-top:-10px;display:flex;align-items:center;justify-content:center;color:#9AA3AB">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+        </button>
+      </div>
+      <button onClick=${v.restartNow} style="align-self:flex-start;margin-left:32px;min-height:40px;padding:0 14px;border-radius:12px;background:#2A2E34;font-size:14px;font-weight:600">Restart now instead</button>
+    </div>
+  ` : null}
+  ${v.justUpdated ? html`
+    <div role="status" style="position:absolute;top:12px;left:12px;right:12px;z-index:50;background:#F2621F;color:#111315;border-radius:16px;box-shadow:0 12px 32px rgba(0,0,0,.6);padding:12px 8px 12px 16px;display:flex;align-items:center;gap:10px">
+      <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M5 12l5 5L20 7"></path></svg>
+      <div style="flex:1;display:flex;flex-direction:column;gap:2px">
+        <span style="font-size:16px;font-weight:800">App updated</span>
+        <span style="font-size:13px;font-weight:600">You're on the latest version.</span>
+      </div>
+      <button aria-label="Dismiss" onClick=${v.dismissUpdated} style="width:44px;height:44px;flex:none;display:flex;align-items:center;justify-content:center">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+      </button>
     </div>
   ` : null}
 </div>

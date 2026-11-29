@@ -1,6 +1,8 @@
-// Garage Log service worker: makes the app open with no signal.
-// Bump VERSION whenever you change any app file so phones pick up the update.
-const VERSION = 'garage-log-v1';
+// Workout app service worker: offline support + update detection.
+// BUILD is replaced with a date + commit id by .github/workflows/deploy.yml
+// on every push, so any change you push makes phones see an update.
+const BUILD = '__BUILD__';
+const VERSION = 'garage-log-' + BUILD;
 const SHELL = [
   './',
   'index.html',
@@ -13,14 +15,21 @@ const SHELL = [
   'icons/apple-touch-icon.png'
 ];
 
+// A new version downloads in the background and then WAITS. It takes over the
+// next time the app is fully closed and reopened (or when the user taps
+// "Restart now"), so nothing changes in the middle of a workout.
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))));
+});
+
+self.addEventListener('message', (e) => {
+  if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.indexOf('garage-log-') === 0 && k !== VERSION).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -40,19 +49,11 @@ self.addEventListener('fetch', (e) => {
   }
   if (url.origin !== self.location.origin) return;
 
-  // Page loads: try the network first so updates show up, fall back to the cached app offline.
-  if (req.mode === 'navigate') {
-    e.respondWith(fetch(req).then((res) => {
-      const copy = res.clone();
-      caches.open(VERSION).then((c) => c.put('index.html', copy));
-      return res;
-    }).catch(() => caches.match('index.html')));
-    return;
-  }
-
-  // Everything else: cache first, then network (and remember it).
-  e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((res) => {
-    if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(req, copy)); }
+  // App files always come from this version's cache, so the page never mixes
+  // old and new code. Updates arrive through a new service worker instead.
+  const key = req.mode === 'navigate' ? 'index.html' : req;
+  e.respondWith(caches.open(VERSION).then((c) => c.match(key, { ignoreSearch: req.mode === 'navigate' }).then((hit) => hit || fetch(req).then((res) => {
+    if (res.ok && req.mode !== 'navigate') c.put(req, res.clone());
     return res;
-  })));
+  }).catch(() => c.match('index.html')))));
 });
