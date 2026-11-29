@@ -456,7 +456,7 @@ class App extends Component {
     this.setState({ lib: lib, ed: null, favs: s.favs.filter((f) => !(f.equip === d.origEq && f.base === d.origName)),
       custom: s.custom.filter((c) => c !== d.origEq + '|' + d.origName) });
   }
-  finish() {
+  finish(mode) {
     const s = this.state;
     if (s.editingId && !s.items.length) {
       const h = s.history.find((x) => x.id === s.editingId);
@@ -464,9 +464,24 @@ class App extends Component {
       return;
     }
     if (!s.items.length) return;
-    const anyDone = s.items.some((it) => it.sets.some((x) => x.done));
+    let total = 0, open = 0;
+    s.items.forEach((it) => it.sets.forEach((x) => { total++; if (!x.done) open++; }));
+    if (open && !mode) {
+      const verb = s.editingId ? 'save' : 'finish';
+      const sets = open === 1 ? '1 set isn\'t' : open + ' sets aren\'t';
+      if (open === total) {
+        this.ask({ title: 'No sets checked off', body: 'None of your sets are marked as finished, so nothing would be saved. Check off the sets you did, or mark them all done.',
+          ok: 'Mark all done & ' + verb, cancel: 'Go back', action: () => this.finish('all') });
+      } else {
+        this.ask({ title: 'Unchecked sets', body: sets + ' checked off as finished. If you ' + verb + ' now, ' + (open === 1 ? 'it' : 'they') + ' won\'t be saved.',
+          ok: (s.editingId ? 'Save' : 'Finish') + ' without ' + (open === 1 ? 'it' : 'them'), cancel: 'Go back',
+          alt: 'Mark all done & ' + verb, altAction: () => this.finish('all'), action: () => this.finish('drop') });
+      }
+      return;
+    }
+    const keepAll = mode === 'all';
     const items = s.items.map((it) => ({ equip: it.equip, base: it.base, vars: it.vars.slice(), group: it.group,
-      sets: it.sets.filter((x) => !anyDone || x.done).map((x) => ({ w: Number(x.w) || 0, r: Number(x.r) || 0, fail: x.fail, tempo: x.tempo })) }))
+      sets: it.sets.filter((x) => keepAll || x.done).map((x) => ({ w: Number(x.w) || 0, r: Number(x.r) || 0, fail: x.fail, tempo: x.tempo })) }))
       .filter((it) => it.sets.length);
     const count = {};
     items.forEach((it) => { const m = this.muscleOf(it); if (m) count[m] = (count[m] || 0) + it.sets.length; });
@@ -773,6 +788,8 @@ class App extends Component {
       bannerText: restActive && restLeft > 0 ? 'Resting · ' + mmss(restLeft) : s.editingId ? 'Editing a saved workout' : items.length ? 'Workout in progress · ' + items.length + ' exercise' + (items.length > 1 ? 's' : '') : 'No workout running',
       bannerCta: items.length ? 'Resume' : 'Start',
       finish: () => this.finish(),
+      cAlt: s.confirm ? (s.confirm.alt || '') : '',
+      cAltDo: () => { const c = this.state.confirm; this.setState({ confirm: null }); if (c && c.altAction) c.altAction(); },
       libQuery: s.libQuery, onLibSearch: (e) => this.setState({ libQuery: e.target.value }),
       libCount: libTotal + ' exercises · ' + s.favs.length + ' favorites',
       libFilters: ['All', 'Favorites'].concat(Object.keys(s.lib)).map((f) => ({ label: f, on: s.libFilter === f, off: s.libFilter !== f, pick: go({ libFilter: f, favReorder: false }) })),
@@ -1595,6 +1612,7 @@ App.prototype.render = function () {
         ${v.cSingle ? html`
           <button onClick=${v.cDismiss} style="min-height:50px;border-radius:14px;background:#F2621F;color:#111315;font-size:16px;font-weight:700">${v.cOk}</button>
         ` : html`
+          ${v.cAlt ? html`<button onClick=${v.cAltDo} style="min-height:50px;border-radius:14px;background:#2A2E34;font-size:15px;font-weight:700;color:#F2F4F5">${v.cAlt}</button>` : null}
           <div style="display:flex;gap:10px">
             <button class="chip" style="flex:1;min-height:50px;border-radius:14px" onClick=${v.cDismiss}>${v.cCancel}</button>
             <button onClick=${v.cConfirm} style="flex:1;min-height:50px;border-radius:14px;background:${v.cOkBg};color:${v.cOkColor};font-size:15px;font-weight:700">${v.cOk}</button>
