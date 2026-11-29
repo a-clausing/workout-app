@@ -66,6 +66,7 @@ const rel = (at) => {
 };
 const dayKey = (at) => { const d = new Date(at); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const fromDayKey = (k) => { const p = k.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2], 12, 0, 0).getTime(); };
+const label2 = (e) => e.equip + ' ' + e.base;
 const fullDate = (at) => new Date(at).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 const summary = (sets) => {
   const w0 = sets.length ? sets[0].w : 0;
@@ -258,6 +259,49 @@ class App extends Component {
     this.setState(patch);
   }
   ask(c) { this.setState({ confirm: c }); }
+  swDown(key, id, i, e) {
+    const s = this.state;
+    if (s.swKey && s.swKey !== key) this.setState({ swKey: null, swDx: 0, swDrag: false });
+    this.sw = { key: key, id: id, i: i, x: e.clientX, y: e.clientY, base: s.swKey === key ? s.swDx : 0, active: false, pid: e.pointerId, el: e.currentTarget,
+      w: e.currentTarget.offsetWidth || 320 };
+  }
+  swMove(e) {
+    const g = this.sw;
+    if (!g) return;
+    const dx = e.clientX - g.x, dy = e.clientY - g.y;
+    if (!g.active) {
+      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+        g.active = true;
+        try { g.el.setPointerCapture(g.pid); } catch (err) {}
+      } else if (Math.abs(dy) > 10) { this.sw = null; return; } else return;
+    }
+    this.setState({ swKey: g.key, swDx: Math.min(0, g.base + dx), swDrag: true });
+  }
+  swUp() {
+    const g = this.sw;
+    this.sw = null;
+    if (!g || !g.active) return;
+    const v = this.state.swDx;
+    if (v < -g.w * 0.6) this.deleteSet(g.id, g.i);
+    else if (v < -48) this.setState({ swKey: g.key, swDx: -96, swDrag: false });
+    else this.setState({ swKey: null, swDx: 0, swDrag: false });
+  }
+  deleteSet(id, i) {
+    const s = this.state;
+    const it = s.items.find((x) => x.id === id);
+    if (!it) return;
+    let items;
+    let text = 'Set deleted';
+    if (it.sets.length <= 1) {
+      items = this.clean(s.items.filter((x) => x.id !== id));
+      text = label2(it) + ' removed';
+    } else {
+      items = s.items.map((x) => (x.id === id ? Object.assign({}, x, { sets: x.sets.filter((st, j) => j !== i) }) : x));
+    }
+    clearTimeout(this.undoTimer);
+    this.undoTimer = setTimeout(() => this.setState({ undo: null }), 5000);
+    this.setState({ items: items, swKey: null, swDx: 0, swDrag: false, undo: { items: s.items, text: text } });
+  }
   startEdit(h) {
     const s = this.state;
     if (s.items.length && s.editingId !== h.id) {
@@ -483,6 +527,9 @@ class App extends Component {
           rDown: () => this.updSet(it.id, i, (x) => ({ r: Math.max(0, (Number(x.r) || 0) - 1) })),
           rUp: () => this.updSet(it.id, i, (x) => ({ r: (Number(x.r) || 0) + 1 })),
           toggleDone: () => this.toggleDone(it.id, i),
+          dx: s.swKey === it.id + '-' + i ? s.swDx : 0, anim: s.swDrag && s.swKey === it.id + '-' + i ? 'none' : 'transform .2s ease',
+          showDel: s.swKey === it.id + '-' + i && s.swDx < 0, delW: s.swKey === it.id + '-' + i ? Math.max(96, -s.swDx) : 96,
+          onDown: (e) => this.swDown(it.id + '-' + i, it.id, i, e), del: () => this.deleteSet(it.id, i),
           isPR: !!st.done && best[keyOf(it)] !== undefined && e1rm(Number(st.w) || 0, Number(st.r) || 0) > best[keyOf(it)] + 0.01,
           toggleFail: () => this.updSet(it.id, i, (x) => ({ fail: !x.fail })),
           toggleTempo: () => this.updSet(it.id, i, (x) => ({ tempo: !x.tempo }))
@@ -632,6 +679,10 @@ class App extends Component {
       hdRepeat: () => { if (this.state.items.length && !this.state.histConfirm) this.setState({ histConfirm: true }); else this.loadWorkout(hd); },
       hdCancelConfirm: go({ histConfirm: false }),
       dragMove: (e) => this.dragMove(e), dragEnd: () => this.dragEnd(),
+      swMove: (e) => this.swMove(e), swUp: () => this.swUp(),
+      swOutside: (e) => { if (this.state.swKey && !(e.target.closest && e.target.closest('[data-swipe]'))) this.setState({ swKey: null, swDx: 0, swDrag: false }); },
+      undoOpen: !!s.undo && s.tab === 'log', undoText: s.undo ? s.undo.text : '',
+      doUndo: () => { const u = this.state.undo; clearTimeout(this.undoTimer); if (u) this.setState({ items: u.items, undo: null }); },
       isEditing: !!s.editingId, finishLabel: s.editingId ? 'Save' : 'Finish', listTop: s.editingId ? 128 : 84,
       cancelEdit: () => this.askCancelEdit(),
       hdEdit: () => this.startEdit(hd), hdDelete: () => this.askDeleteWorkout(hd),
@@ -774,7 +825,7 @@ App.prototype.render = function () {
     </div>
   ` : null}
 
-  <div style="position:absolute;top:${v.listTop}px;bottom:calc(168px + var(--sab));left:0;right:0;overflow-y:auto;padding:16px 16px 96px;display:flex;flex-direction:column;gap:14px">
+  <div onPointerDown=${v.swOutside} style="position:absolute;top:${v.listTop}px;bottom:calc(168px + var(--sab));left:0;right:0;overflow-y:auto;padding:16px 16px 96px;display:flex;flex-direction:column;gap:14px">
     ${v.isEmpty ? html`
       <div style="margin-top:120px;text-align:center;display:flex;flex-direction:column;gap:8px;align-items:center">
         <div style="font-size:18px;font-weight:600">No exercises yet</div>
@@ -797,7 +848,9 @@ App.prototype.render = function () {
           </button>
         </div>
         ${(it.sets || []).map((s) => html`
-          <div style="display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:1px solid #2A2E34">
+          <div data-swipe="1" style="position:relative;overflow:hidden;border-top:1px solid #2A2E34">
+            ${s.showDel ? html`<button aria-label="Delete set" onClick=${s.del} style="position:absolute;top:0;right:0;bottom:0;width:${s.delW}px;min-width:96px;background:#D93B3B;color:#fff;font-size:15px;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"></path></svg>Delete</button>` : null}
+            <div style="display:flex;flex-direction:column;gap:8px;padding:10px 0 2px;background:#1C1F23;position:relative;touch-action:pan-y;transform:translateX(${s.dx}px);transition:${s.anim}" onPointerDown=${s.onDown} onPointerMove=${v.swMove} onPointerUp=${v.swUp} onPointerCancel=${v.swUp}>
             <div style="display:flex;align-items:center;gap:6px">
               <span style="font-size:14px;font-weight:600;color:#9AA3AB;width:48px">Set ${s.n}</span>
               ${s.fail ? html`<button class="tagOn" onClick=${s.toggleFail}>To failure</button>` : null}
@@ -835,6 +888,7 @@ App.prototype.render = function () {
                 <button class="step" aria-label="More reps" onClick=${s.rUp}>+</button>
               </div>
             </div>
+          </div>
           </div>
         `)}
         <div style="display:flex;gap:8px">
@@ -884,7 +938,9 @@ App.prototype.render = function () {
                     <span style="font-size:12px;color:#9AA3AB">${r.progress}</span>
                   </div>
                   ${(r.rows || []).map((s) => html`
-                    <div style="display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:12px;background:#1C1F23">
+                    <div data-swipe="1" style="position:relative;overflow:hidden;border-radius:12px">
+                      ${s.showDel ? html`<button aria-label="Delete set" onClick=${s.del} style="position:absolute;top:0;right:0;bottom:0;width:${s.delW}px;min-width:96px;background:#D93B3B;color:#fff;font-size:15px;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"></path></svg>Delete</button>` : null}
+                      <div style="display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:12px;background:#1C1F23;position:relative;touch-action:pan-y;transform:translateX(${s.dx}px);transition:${s.anim}" onPointerDown=${s.onDown} onPointerMove=${v.swMove} onPointerUp=${v.swUp} onPointerCancel=${v.swUp}>
                       <div style="display:flex;align-items:center;gap:6px">
                         <span style="width:32px;height:28px;flex:none;border-radius:8px;background:#2A160D;color:#F2621F;font-size:13px;font-weight:800;display:flex;align-items:center;justify-content:center">${s.code}</span>
                         <span style="flex:1;min-width:0;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${s.name}</span>
@@ -922,6 +978,7 @@ App.prototype.render = function () {
                           <button class="step" aria-label="More reps" onClick=${s.rUp}>+</button>
                         </div>
                       </div>
+                    </div>
                     </div>
                   `)}
                 </div>
@@ -1432,6 +1489,12 @@ App.prototype.render = function () {
           <button onClick=${v.confirmAdd} style="width:100%;height:56px;border-radius:16px;background:#F2621F;color:#111315;font-size:17px;font-weight:700">${v.addBtnLabel}</button>
         </div>
       ` : null}
+    </div>
+  ` : null}
+  ${v.undoOpen ? html`
+    <div role="status" style="position:absolute;left:12px;right:12px;top:${v.listTop + 10}px;z-index:30;height:52px;border-radius:14px;background:#2A2E34;box-shadow:0 10px 28px rgba(0,0,0,.55);display:flex;align-items:center;gap:8px;padding:0 6px 0 16px">
+      <span style="flex:1;font-size:15px;font-weight:600">${v.undoText}</span>
+      <button onClick=${v.doUndo} style="min-height:44px;padding:0 14px;font-size:15px;font-weight:800;color:#F2621F">Undo</button>
     </div>
   ` : null}
   ${v.confirmOpen ? html`
