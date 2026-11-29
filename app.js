@@ -132,8 +132,10 @@ class App extends Component {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(this.snapshot())); } catch (err) {}
   }
   componentDidUpdate() {
-    clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => this.save(), 250);
+    // Save shortly after changes. Don't keep pushing the save back: the rest
+    // timer re-renders 4x a second and would otherwise delay it forever.
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => { this.saveTimer = null; this.save(); }, 250);
   }
   exportData() {
     const blob = new Blob([JSON.stringify(this.snapshot(), null, 1)], { type: 'application/json' });
@@ -292,10 +294,10 @@ class App extends Component {
     const L = (this.state.bodyweights || []).filter((b) => dayKey(b.at) !== today);
     this.setState({ bodyweights: L.concat([{ at: Date.now(), w: Math.round(w * 10) / 10 }]).sort((a, b) => b.at - a.at), bwInput: '' });
   }
-  swDown(key, id, i, e) {
+  swDown(key, id, i, e, del) {
     const s = this.state;
     if (s.swKey && s.swKey !== key) this.setState({ swKey: null, swDx: 0, swDrag: false });
-    this.sw = { key: key, id: id, i: i, x: e.clientX, y: e.clientY, base: s.swKey === key ? s.swDx : 0, active: false, pid: e.pointerId, el: e.currentTarget,
+    this.sw = { key: key, id: id, i: i, del: del, x: e.clientX, y: e.clientY, base: s.swKey === key ? s.swDx : 0, active: false, pid: e.pointerId, el: e.currentTarget,
       w: e.currentTarget.offsetWidth || 320 };
   }
   swMove(e) {
@@ -315,9 +317,36 @@ class App extends Component {
     this.sw = null;
     if (!g || !g.active) return;
     const v = this.state.swDx;
-    if (v < -g.w * 0.6) this.deleteSet(g.id, g.i);
+    if (v < -g.w * 0.6) { if (g.del) g.del(); else this.deleteSet(g.id, g.i); }
     else if (v < -48) this.setState({ swKey: g.key, swDx: -96, swDrag: false });
     else this.setState({ swKey: null, swDx: 0, swDrag: false });
+  }
+  checkRound(g, i) {
+    const s = this.state;
+    const mem = s.items.filter((x) => x.group === g && x.sets[i]);
+    const complete = mem.length > 0 && mem.every((x) => x.sets[i].done);
+    const items = s.items.map((x) => (x.group === g && x.sets[i]
+      ? Object.assign({}, x, { sets: x.sets.map((st, j) => (j === i ? Object.assign({}, st, { done: !complete }) : st)) }) : x));
+    const patch = { items: items };
+    if (!complete) { patch.restEnd = Date.now() + s.restDefault * 1000; patch.restTotal = s.restDefault; }
+    this.setState(patch);
+  }
+  toggleRound(key, collapsed) {
+    const o = Object.assign({}, this.state.open);
+    o[key] = collapsed; // true = keep open, false = keep closed
+    this.setState({ open: o });
+  }
+  deleteRound(g, i) {
+    const s = this.state;
+    let items = s.items.map((x) => (x.group === g && x.sets[i] ? Object.assign({}, x, { sets: x.sets.filter((st, j) => j !== i) }) : x));
+    const gone = items.filter((x) => x.group === g && !x.sets.length).length;
+    items = this.clean(items.filter((x) => x.sets.length));
+    const open = {};
+    Object.keys(s.open || {}).forEach((k) => { if (k.indexOf(g + '-') !== 0) open[k] = s.open[k]; });
+    clearTimeout(this.undoTimer);
+    this.undoTimer = setTimeout(() => this.setState({ undo: null }), 5000);
+    this.setState({ items: items, open: open, swKey: null, swDx: 0, swDrag: false,
+      undo: { items: s.items, text: gone ? 'Superset ' + g + ' removed' : 'Round ' + (i + 1) + ' deleted' } });
   }
   deleteSet(id, i) {
     const s = this.state;
@@ -614,14 +643,23 @@ class App extends Component {
         idx.forEach((j, m) => {
           const st = s.items[j].sets[i];
           if (st) rows.push(Object.assign({}, items[j].sets[i], { code: g + (m + 1), name: s.items[j].base,
-            short: g + (m + 1) + ' ' + (st.w === '' ? 0 : st.w) + '×' + (st.r === '' ? 0 : st.r) }));
+            short: g + (m + 1) + ' ' + (isBW(s.items[j]) ? ((Number(st.w) || 0) > 0 ? 'BW+' + st.w : (Number(st.w) || 0) < 0 ? 'BW−' + Math.abs(st.w) : 'BW') : (st.w === '' ? 0 : st.w)) + '×' + (st.r === '' ? 0 : st.r) }));
         });
         const doneN = rows.filter((r) => r.done).length;
         const key = g + '-' + i;
-        const collapsed = doneN === rows.length && !s.open[key];
-        rounds.push({ n: i + 1, rows: rows, collapsed: collapsed, expanded: !collapsed,
-          progress: doneN + ' of ' + rows.length + ' done', summary: rows.map((r) => r.short).join(' · '),
-          expand: () => { const o = Object.assign({}, this.state.open); o[key] = true; this.setState({ open: o }); } });
+        const complete = rows.length > 0 && doneN === rows.length;
+        const pref = s.open ? s.open[key] : undefined;
+        const collapsed = pref === false || (complete && pref !== true);
+        const rkey = 'round-' + key;
+        const ri = i;
+        rounds.push({ n: i + 1, rows: rows, collapsed: collapsed, expanded: !collapsed, complete: complete, notComplete: !complete,
+          sub: collapsed ? (complete ? rows.map((r) => r.short).join(' · ') : doneN + ' of ' + rows.length + ' done · tap to open') : doneN + ' of ' + rows.length + ' done',
+          toggle: () => this.toggleRound(key, collapsed),
+          check: () => this.checkRound(g, ri),
+          dx: s.swKey === rkey ? s.swDx : 0, anim: s.swDrag && s.swKey === rkey ? 'none' : 'transform .2s ease',
+          showDel: s.swKey === rkey && s.swDx < 0, delW: s.swKey === rkey ? Math.max(120, -s.swDx) : 120,
+          onDown: (e) => this.swDown(rkey, null, ri, e, () => this.deleteRound(g, ri)),
+          del: () => this.deleteRound(g, ri) });
       }
       const doneRounds = rounds.filter((r) => r.rows.every((x) => x.done)).length;
       blocks.push({ isSingle: false, isGroup: true, letter: g,
@@ -1005,19 +1043,26 @@ App.prototype.render = function () {
           </div>
           <div style="padding:12px 14px 14px;display:flex;flex-direction:column;gap:12px">
             ${(it.rounds || []).map((r) => html`
-              ${r.collapsed ? html`
-                <button onClick=${r.expand} aria-label="Show round" style="min-height:48px;padding:0 12px;border-radius:12px;background:#2A1F18;display:flex;align-items:center;gap:10px;text-align:left">
-                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#F2621F" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"></path></svg>
-                  <span style="font-size:14px;font-weight:700;flex:none">Round ${r.n}</span>
-                  <span style="flex:1;min-width:0;font-size:13px;color:#D9C4B8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${r.summary}</span>
-                </button>
-              ` : null}
-              ${r.expanded ? html`
-                <div style="display:flex;flex-direction:column;gap:8px">
-                  <div style="display:flex;justify-content:space-between;align-items:center">
-                    <span style="font-size:12px;font-weight:700;color:#D9C4B8;letter-spacing:.08em">ROUND ${r.n}</span>
-                    <span style="font-size:12px;color:#9AA3AB">${r.progress}</span>
+              <div style="display:flex;flex-direction:column;gap:8px;flex:none">
+                <div data-swipe="1" style="position:relative;overflow:hidden;border-radius:12px;flex:none">
+                  ${r.showDel ? html`<button aria-label="Delete round ${r.n}" onClick=${r.del} style="position:absolute;top:0;right:0;bottom:0;width:${r.delW}px;min-width:120px;background:#D93B3B;color:#fff;font-size:14px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:6px"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"></path></svg>Delete round</button>` : null}
+                  <div onPointerDown=${r.onDown} onPointerMove=${v.swMove} onPointerUp=${v.swUp} onPointerCancel=${v.swUp} style="position:relative;touch-action:pan-y;transform:translateX(${r.dx}px);transition:${r.anim};display:flex;align-items:center;gap:4px;min-height:52px;padding:4px;border-radius:12px;background:#2A1F18">
+                    <button onClick=${r.toggle} aria-expanded=${r.expanded} aria-label="Round ${r.n}, ${r.sub}" style="flex:1;min-width:0;min-height:44px;display:flex;align-items:center;gap:8px;padding:0 8px;text-align:left">
+                      ${r.expanded ? html`<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D9C4B8" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M6 9l6 6 6-6"></path></svg>`
+                        : html`<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D9C4B8" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M9 6l6 6-6 6"></path></svg>`}
+                      <span style="flex:none;font-size:13px;font-weight:800;letter-spacing:.08em;color:#F2F4F5">ROUND ${r.n}</span>
+                      <span style="flex:1;min-width:0;font-size:13px;color:#D9C4B8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${r.sub}</span>
+                    </button>
+                    ${r.complete ? html`
+                      <button aria-label="Uncheck round ${r.n}" onClick=${r.check} style="width:48px;height:44px;flex:none;border-radius:12px;background:#F2621F;color:#111315;display:flex;align-items:center;justify-content:center">
+                        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"></path></svg>
+                      </button>` : html`
+                      <button aria-label="Check all of round ${r.n}" onClick=${r.check} style="width:48px;height:44px;flex:none;border-radius:12px;border:2px solid #5A4538;color:#8A7A70;display:flex;align-items:center;justify-content:center">
+                        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"></path></svg>
+                      </button>`}
                   </div>
+                </div>
+                ${r.expanded ? html`
                   ${(r.rows || []).map((s) => html`
                     <div data-swipe="1" style="position:relative;overflow:hidden;border-radius:12px">
                       ${s.showDel ? html`<button aria-label="Delete set" onClick=${s.del} style="position:absolute;top:0;right:0;bottom:0;width:${s.delW}px;min-width:96px;background:#D93B3B;color:#fff;font-size:15px;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"></path></svg>Delete</button>` : null}
@@ -1062,8 +1107,8 @@ App.prototype.render = function () {
                     </div>
                     </div>
                   `)}
-                </div>
-              ` : null}
+                ` : null}
+              </div>
             `)}
             <div style="display:flex;gap:8px">
               <button class="chip" style="flex:1" onClick=${it.addRound}>+ Round</button>
