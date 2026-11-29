@@ -68,17 +68,27 @@ const dayKey = (at) => { const d = new Date(at); return d.getFullYear() + '-' + 
 const fromDayKey = (k) => { const p = k.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2], 12, 0, 0).getTime(); };
 const label2 = (e) => e.equip + ' ' + e.base;
 const fullDate = (at) => new Date(at).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-const summary = (sets) => {
+const isBW = (e) => !!e && e.equip === 'Bodyweight';
+// Bodyweight moves: positive = added weight (belt/vest), negative = assisted (band/machine).
+const wText = (e, w) => {
+  w = Number(w) || 0;
+  if (isBW(e)) return w > 0 ? 'BW + ' + w + ' lb' : w < 0 ? 'BW − ' + Math.abs(w) + ' lb' : 'BW';
+  return w ? w + ' lb' : '';
+};
+const summary = (sets, e) => {
   const w0 = sets.length ? sets[0].w : 0;
-  if (sets.every((x) => x.w === w0)) return (w0 ? w0 + ' lb × ' : '') + sets.map((x) => x.r).join(', ');
-  return sets.map((x) => x.w + '×' + x.r).join(', ');
+  if (sets.every((x) => x.w === w0)) {
+    const wt = isBW(e) ? wText(e, w0) : (w0 ? w0 + ' lb' : '');
+    return (wt ? wt + ' × ' : '') + sets.map((x) => x.r).join(', ');
+  }
+  return sets.map((x) => (isBW(e) ? wText(e, x.w) : x.w) + '×' + x.r).join(', ');
 };
 const mmss = (sec) => Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
 const STORE_KEY = 'garage-log-v1';
 // Replaced with a date + commit id by the GitHub deploy workflow on every push.
 const APP_VERSION = '__BUILD__';
 const VERSION_KEY = 'garage-log-version';
-const PERSIST = ['lib', 'custom', 'favs', 'history', 'items', 'nextId', 'startedAt', 'restDefault', 'restEnd', 'restTotal', 'recents', 'open', 'logDate', 'workoutName', 'editingId', 'editOrig'];
+const PERSIST = ['lib', 'custom', 'favs', 'history', 'items', 'nextId', 'startedAt', 'restDefault', 'restEnd', 'restTotal', 'recents', 'open', 'logDate', 'workoutName', 'editingId', 'editOrig', 'bodyweights'];
 const nameOf = (e) => e.equip + ' ' + e.base;
 const TITLES = { equip: 'Add exercise', exercise: 'Pick exercise', variation: 'Any variation?' };
 const STEPS = { equip: 'Step 1 of 3 · Equipment', exercise: 'Step 2 of 3', variation: 'Step 3 of 3' };
@@ -99,6 +109,7 @@ class App extends Component {
     };
     this.state.importPending = null; this.state.importError = ''; this.state.persisted = false;
     this.state.updateReady = false; this.state.justUpdated = false;
+    this.state.bodyweights = []; this.state.bwInput = '';
     try {
       const raw = localStorage.getItem(STORE_KEY);
       if (raw) {
@@ -237,7 +248,7 @@ class App extends Component {
   mk(ex, id, group) {
     const last = this.findLast(ex);
     return { id: id, equip: ex.equip, base: ex.base, vars: ex.vars.slice(), group: group,
-      lastText: last ? 'Last ' + rel(last.at) + ': ' + summary(last.sets) : 'First time logging this',
+      lastText: last ? 'Last ' + rel(last.at) + ': ' + summary(last.sets, ex) : 'First time logging this',
       sets: last ? last.sets.map((x) => ({ w: x.w, r: x.r, done: false, fail: false, tempo: false }))
         : [{ w: START_W[ex.equip] || 0, r: 10, done: false, fail: false, tempo: false }] };
   }
@@ -259,6 +270,27 @@ class App extends Component {
     this.setState(patch);
   }
   ask(c) { this.setState({ confirm: c }); }
+  bwAt(at) {
+    const L = this.state.bodyweights || [];
+    if (!L.length) return null;
+    let pick = null;
+    L.forEach((b) => { if (b.at <= at + DAY && (!pick || b.at > pick.at)) pick = b; });
+    if (!pick) pick = L.reduce((a, b) => (a.at < b.at ? a : b));
+    return pick.w;
+  }
+  loadOf(e, w, at) {
+    w = Number(w) || 0;
+    if (!isBW(e)) return w;
+    const bw = this.bwAt(at);
+    return bw == null ? null : bw + w;
+  }
+  logBodyweight() {
+    const w = parseFloat(String(this.state.bwInput).replace(',', '.'));
+    if (!(w > 30 && w < 1000)) return;
+    const today = dayKey(Date.now());
+    const L = (this.state.bodyweights || []).filter((b) => dayKey(b.at) !== today);
+    this.setState({ bodyweights: L.concat([{ at: Date.now(), w: Math.round(w * 10) / 10 }]).sort((a, b) => b.at - a.at), bwInput: '' });
+  }
   swDown(key, id, i, e) {
     const s = this.state;
     if (s.swKey && s.swKey !== key) this.setState({ swKey: null, swDx: 0, swDrag: false });
@@ -337,7 +369,7 @@ class App extends Component {
     const s = this.state;
     let id = s.nextId;
     const items = h.items.map((x) => ({ id: id++, equip: x.equip, base: x.base, vars: x.vars.slice(), group: x.group,
-      lastText: 'Last ' + rel(h.at) + ': ' + summary(x.sets),
+      lastText: 'Last ' + rel(h.at) + ': ' + summary(x.sets, x),
       sets: x.sets.map((st) => ({ w: st.w, r: st.r, done: false, fail: false, tempo: false })) }));
     this.setState({ items: items, nextId: id, startedAt: Date.now(), tab: 'log', histOpen: null, histConfirm: false, open: {}, restEnd: null });
   }
@@ -506,23 +538,33 @@ class App extends Component {
     const best = {};
     const prs = {};
     s.history.forEach((h) => h.items.forEach((it) => it.sets.forEach((st) => {
-      const k = keyOf(it), v = e1rm(st.w, st.r);
+      const ld = this.loadOf(it, st.w, h.at);
+      const k = keyOf(it), v = ld == null ? 0 : e1rm(ld, st.r);
       if (v <= 0) return;
       if (best[k] === undefined || v > best[k]) best[k] = v;
       if (!prs[k] || v > prs[k].v || (v === prs[k].v && h.at < prs[k].at)) prs[k] = { v: v, w: st.w, r: st.r, at: h.at, it: it };
     })));
+    const workoutAt = s.logDate && s.logDate !== dayKey(now) ? fromDayKey(s.logDate) : now;
+    const curBW = this.bwAt(workoutAt);
     const items = s.items.map((it) => {
+      const bwEx = isBW(it);
       return {
+        bwLine: bwEx ? (curBW != null ? 'Body weight ' + curBW + ' lb · use − for assisted, + for added' : 'Log your body weight in History › Progress so assisted and added sets count right') : '',
         title: label(it), varsText: it.vars.join(' · '), hasVars: it.vars.length > 0, lastText: it.lastText || '',
         remove: () => this.removeItem(it.id),
         addSet: () => this.upd(it.id, (x) => Object.assign({}, x, { sets: x.sets.concat([Object.assign({}, x.sets[x.sets.length - 1], { done: false })]) })),
         startSuperset: () => this.setState({ ssFor: it.id, ssDraft: [] }),
         sets: it.sets.map((st, i) => ({
-          n: i + 1, wVal: String(st.w), rVal: String(st.r),
+          n: i + 1, wVal: String(st.w), rVal: String(st.r), wMode: bwEx ? 'text' : 'decimal',
+          wUnit: bwEx ? ((Number(st.w) || 0) > 0 ? 'lb added' : (Number(st.w) || 0) < 0 ? 'lb assist' : 'BW only') : 'lb',
           done: st.done, notDone: !st.done, fail: st.fail, noFail: !st.fail, tempo: st.tempo, noTempo: !st.tempo,
-          onW: (e) => { const v = e.target.value.replace(/[^0-9.]/g, ''); this.updSet(it.id, i, () => ({ w: v })); },
+          onW: (e) => {
+            let v = e.target.value.replace(/[−–]/g, '-');
+            v = bwEx ? v.replace(/[^0-9.-]/g, '').replace(/(?!^)-/g, '') : v.replace(/[^0-9.]/g, '');
+            this.updSet(it.id, i, () => ({ w: v }));
+          },
           onR: (e) => { const v = e.target.value.replace(/[^0-9]/g, ''); this.updSet(it.id, i, () => ({ r: v })); },
-          wDown: () => this.updSet(it.id, i, (x) => ({ w: Math.max(0, (Number(x.w) || 0) - 5) })),
+          wDown: () => this.updSet(it.id, i, (x) => ({ w: bwEx ? (Number(x.w) || 0) - 5 : Math.max(0, (Number(x.w) || 0) - 5) })),
           wUp: () => this.updSet(it.id, i, (x) => ({ w: (Number(x.w) || 0) + 5 })),
           rDown: () => this.updSet(it.id, i, (x) => ({ r: Math.max(0, (Number(x.r) || 0) - 1) })),
           rUp: () => this.updSet(it.id, i, (x) => ({ r: (Number(x.r) || 0) + 1 })),
@@ -530,7 +572,11 @@ class App extends Component {
           dx: s.swKey === it.id + '-' + i ? s.swDx : 0, anim: s.swDrag && s.swKey === it.id + '-' + i ? 'none' : 'transform .2s ease',
           showDel: s.swKey === it.id + '-' + i && s.swDx < 0, delW: s.swKey === it.id + '-' + i ? Math.max(96, -s.swDx) : 96,
           onDown: (e) => this.swDown(it.id + '-' + i, it.id, i, e), del: () => this.deleteSet(it.id, i),
-          isPR: !!st.done && best[keyOf(it)] !== undefined && e1rm(Number(st.w) || 0, Number(st.r) || 0) > best[keyOf(it)] + 0.01,
+          isPR: (() => {
+            if (!st.done || best[keyOf(it)] === undefined) return false;
+            const ld = bwEx ? (curBW == null ? null : curBW + (Number(st.w) || 0)) : (Number(st.w) || 0);
+            return ld != null && e1rm(ld, Number(st.r) || 0) > best[keyOf(it)] + 0.01;
+          })(),
           toggleFail: () => this.updSet(it.id, i, (x) => ({ fail: !x.fail })),
           toggleTempo: () => this.updSet(it.id, i, (x) => ({ tempo: !x.tempo }))
         }))
@@ -629,20 +675,20 @@ class App extends Component {
     const untrained = MUSCLES.filter((m) => m !== 'Full body' && !mcount[m]);
     const prList = Object.keys(prs).map((k) => prs[k]).sort((a, b) => b.at - a.at || b.v - a.v).slice(0, 8).map((p) => ({
       name: nameOf(p.it), varsText: p.it.vars.join(' · '), hasVars: p.it.vars.length > 0,
-      set: p.w + ' lb × ' + p.r, est: 'Est. 1RM ' + Math.round(p.v) + ' lb', when: rel(p.at) }));
+      set: (wText(p.it, p.w) || '0 lb') + ' × ' + p.r, est: 'Est. 1RM ' + Math.round(p.v) + ' lb', when: rel(p.at) }));
     const hd = s.histOpen ? s.history.find((h) => h.id === s.histOpen) : null;
     let hdMeta = '';
     let hdExercises = [];
     if (hd) {
       let n = 0, vol = 0;
-      hd.items.forEach((it) => it.sets.forEach((st) => { n++; vol += st.w * st.r; }));
+      hd.items.forEach((it) => it.sets.forEach((st) => { n++; const ld = this.loadOf(it, st.w, hd.at); if (ld) vol += ld * st.r; }));
       hdMeta = (hd.mins ? hd.mins + ' min · ' : '') + n + (n === 1 ? ' set' : ' sets') + (vol ? ' · ' + vol.toLocaleString('en-US') + ' lb volume' : '');
       hdExercises = hd.items.map((it) => {
         const mem = it.group ? hd.items.filter((x) => x.group === it.group) : [];
         const code = it.group ? it.group + (mem.indexOf(it) + 1) : '';
         return { code: code, hasCode: !!code, name: nameOf(it), varsText: it.vars.join(' · '), hasVars: it.vars.length > 0,
           muscle: this.muscleOf(it) || '',
-          sets: it.sets.map((st, i) => ({ n: String(i + 1), text: (st.w ? st.w + ' lb × ' : '') + st.r, fail: st.fail, tempo: st.tempo })) };
+          sets: it.sets.map((st, i) => ({ n: String(i + 1), text: (wText(it, st.w) ? wText(it, st.w) + ' × ' : '') + st.r, fail: st.fail, tempo: st.tempo })) };
       });
     }
     const ssMem = ssItem ?(ssItem.group ? s.items.filter((x) => x.group === ssItem.group) : [ssItem]) : [];
@@ -683,6 +729,22 @@ class App extends Component {
       swOutside: (e) => { if (this.state.swKey && !(e.target.closest && e.target.closest('[data-swipe]'))) this.setState({ swKey: null, swDx: 0, swDrag: false }); },
       undoOpen: !!s.undo && s.tab === 'log', undoText: s.undo ? s.undo.text : '',
       doUndo: () => { const u = this.state.undo; clearTimeout(this.undoTimer); if (u) this.setState({ items: u.items, undo: null }); },
+      bwNow: (s.bodyweights || []).length ? s.bodyweights[0].w + ' lb' : '—',
+      bwSub: (() => {
+        const L = s.bodyweights || [];
+        if (!L.length) return 'Used for pull-ups, dips and other bodyweight moves.';
+        const old = L.filter((b) => now - b.at >= 25 * DAY && now - b.at <= 40 * DAY)[0];
+        const diff = old ? Math.round((L[0].w - old.w) * 10) / 10 : null;
+        return 'Logged ' + rel(L[0].at) + (diff ? ' · ' + (diff > 0 ? '+' : '−') + Math.abs(diff) + ' lb in ~30 days' : '');
+      })(),
+      bwInput: s.bwInput, onBwInput: (e) => this.setState({ bwInput: e.target.value.replace(/[^0-9.,]/g, '') }),
+      bwCanLog: parseFloat(String(s.bwInput).replace(',', '.')) > 30,
+      logBw: () => this.logBodyweight(),
+      onBwKey: (e) => { if (e.key === 'Enter') { e.preventDefault(); this.logBodyweight(); } },
+      bwList: (s.bodyweights || []).slice(0, 5).map((b) => ({ date: fullDate(b.at), w: b.w + ' lb',
+        del: () => this.ask({ title: 'Delete this entry?', body: b.w + ' lb on ' + fullDate(b.at) + ' will be removed.', ok: 'Delete', danger: true,
+          action: () => this.setState({ bodyweights: this.state.bodyweights.filter((x) => x.at !== b.at) }) }) })),
+      goBodyweight: go({ tab: 'history', histView: 'progress', histOpen: null }),
       isEditing: !!s.editingId, finishLabel: s.editingId ? 'Save' : 'Finish', listTop: s.editingId ? 128 : 84,
       cancelEdit: () => this.askCancelEdit(),
       hdEdit: () => this.startEdit(hd), hdDelete: () => this.askDeleteWorkout(hd),
@@ -725,7 +787,7 @@ class App extends Component {
             const w0 = it.sets[0].w, r0 = it.sets[0].r;
             const same = it.sets.every((x) => x.w === w0 && x.r === r0);
             return { code: code, hasCode: !!code, name: nameOf(it) + (it.vars.length ? ' (' + it.vars.join(', ') + ')' : ''),
-              detail: same ? it.sets.length + ' × ' + r0 + (w0 ? ' · ' + w0 + ' lb' : '') : summary(it.sets) };
+              detail: same ? it.sets.length + ' × ' + r0 + (wText(it, w0) ? ' · ' + wText(it, w0) : '') : summary(it.sets, it) };
           }) };
       }),
       historyCount: s.history.length + ' workouts · ' + weekHist.length + ' this week',
@@ -842,6 +904,7 @@ App.prototype.render = function () {
               <div style="font-size:13px;color:#F2621F;font-weight:500">${it.varsText}</div>
             ` : null}
             <div style="font-size:13px;color:#9AA3AB">${it.lastText}</div>
+            ${it.bwLine ? html`<button onClick=${v.goBodyweight} style="align-self:flex-start;text-align:left;font-size:12px;color:#6CB8FF;line-height:1.35;padding:2px 0">${it.bwLine}</button>` : null}
           </div>
           <button aria-label="Remove exercise" onClick=${it.remove} style="width:44px;height:44px;flex:none;border-radius:12px;color:#9AA3AB;display:flex;align-items:center;justify-content:center">
             <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
@@ -874,8 +937,8 @@ App.prototype.render = function () {
               <div style="flex:1;display:flex;align-items:center;gap:4px;background:#15181B;border-radius:12px;padding:4px">
                 <button class="step" aria-label="Less weight" onClick=${s.wDown}>−</button>
                 <label style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center">
-                  <input class="num" type="text" inputMode="decimal" aria-label="Weight in pounds" value=${s.wVal} onInput=${s.onW} onFocus=${v.selectAll} placeholder="0" />
-                  <span style="font-size:11px;color:#9AA3AB;font-weight:500">lb</span>
+                  <input class="num" type="text" inputMode=${s.wMode} aria-label="Weight in pounds" value=${s.wVal} onInput=${s.onW} onFocus=${v.selectAll} placeholder="0" />
+                  <span style="font-size:11px;color:#9AA3AB;font-weight:500;white-space:nowrap">${s.wUnit}</span>
                 </label>
                 <button class="step" aria-label="More weight" onClick=${s.wUp}>+</button>
               </div>
@@ -964,8 +1027,8 @@ App.prototype.render = function () {
                         <div style="flex:1;display:flex;align-items:center;gap:4px;background:#15181B;border-radius:12px;padding:4px">
                           <button class="step" aria-label="Less weight" onClick=${s.wDown}>−</button>
                           <label style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center">
-                            <input class="num" type="text" inputMode="decimal" aria-label="Weight in pounds" value=${s.wVal} onInput=${s.onW} onFocus=${v.selectAll} placeholder="0" />
-                            <span style="font-size:11px;color:#9AA3AB;font-weight:500">lb</span>
+                            <input class="num" type="text" inputMode=${s.wMode} aria-label="Weight in pounds" value=${s.wVal} onInput=${s.onW} onFocus=${v.selectAll} placeholder="0" />
+                            <span style="font-size:11px;color:#9AA3AB;font-weight:500;white-space:nowrap">${s.wUnit}</span>
                           </label>
                           <button class="step" aria-label="More weight" onClick=${s.wUp}>+</button>
                         </div>
@@ -1117,6 +1180,30 @@ App.prototype.render = function () {
         `)}
       ` : null}
       ${v.isProgress ? html`
+        <div style="flex:none;background:#1C1F23;border:1px solid #2C3137;border-radius:16px;padding:14px 16px;display:flex;flex-direction:column;gap:12px">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
+            <div style="display:flex;flex-direction:column;gap:2px;min-width:0">
+              <span style="font-size:17px;font-weight:700">Body weight</span>
+              <span style="font-size:13px;color:#9AA3AB;line-height:1.4">${v.bwSub}</span>
+            </div>
+            <span style="flex:none;font-size:28px;font-weight:700;font-variant-numeric:tabular-nums">${v.bwNow}</span>
+          </div>
+          <div style="display:flex;gap:8px">
+            <label for="bw-in" style="position:absolute;left:-9999px">Today's body weight in pounds</label>
+            <input id="bw-in" type="text" inputMode="decimal" enterKeyHint="done" placeholder="Today's weight (lb)" value=${v.bwInput} onInput=${v.onBwInput} onKeyDown=${v.onBwKey} style="flex:1;min-width:0;height:48px;border-radius:12px;border:1px solid #3A4048;background:#15181B;padding:0 14px;font-size:16px;outline-color:#F2621F" />
+            ${v.bwCanLog ? html`<button onClick=${v.logBw} style="min-height:48px;padding:0 20px;border-radius:12px;background:#F2621F;color:#111315;font-size:15px;font-weight:700">Log</button>`
+              : html`<button disabled=${true} style="min-height:48px;padding:0 20px;border-radius:12px;background:#2A2E34;color:#8A939B;font-size:15px;font-weight:700">Log</button>`}
+          </div>
+          ${(v.bwList || []).map((b) => html`
+            <div style="display:flex;align-items:center;gap:8px;padding-top:6px;border-top:1px solid #2A2E34">
+              <span style="flex:1;font-size:14px;color:#C3C9CF">${b.date}</span>
+              <span style="font-size:15px;font-weight:600">${b.w}</span>
+              <button aria-label="Delete entry" onClick=${b.del} style="width:40px;height:40px;display:flex;align-items:center;justify-content:center;color:#6B747D">
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+              </button>
+            </div>
+          `)}
+        </div>
         <div style="flex:none;display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:10px">
           <div style="background:#1C1F23;border:1px solid #2C3137;border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:2px">
             <span style="font-size:28px;font-weight:700">${v.weekWorkouts}</span>
