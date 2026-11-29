@@ -1,0 +1,1289 @@
+// Garage Log: workout tracker. Preact + htm, no build step.
+import { html, render, Component } from './vendor/htm-preact.js';
+const X = (name, muscle, vars) => ({ name: name, muscle: muscle, vars: vars || [] });
+const LIB = {
+  Barbell: [X('Bench Press', 'Chest', ['Close grip', 'Wide grip', 'Incline', 'Decline', 'Paused']),
+    X('Back Squat', 'Quads', ['Paused', 'Box', 'High bar', 'Low bar']), X('Deadlift', 'Back', ['Sumo', 'Deficit', 'Paused']),
+    X('Overhead Press', 'Shoulders', ['Seated', 'Push press']), X('Bent-Over Row', 'Back', ['Pendlay', 'Underhand']),
+    X('Romanian Deadlift', 'Hamstrings', ['Paused']), X('Hip Thrust', 'Glutes', ['Paused', 'Single-leg'])],
+  Dumbbell: [X('Bench Press', 'Chest', ['Incline', 'Decline', 'Single-arm', 'Neutral grip']), X('Row', 'Back', ['Single-arm', 'Chest-supported']),
+    X('Shoulder Press', 'Shoulders', ['Seated', 'Single-arm', 'Arnold']), X('Curl', 'Biceps', ['Hammer', 'Incline', 'Single-arm']),
+    X('Lateral Raise', 'Shoulders', ['Single-arm', 'Seated']), X('Lunge', 'Quads', ['Reverse', 'Walking', 'Bulgarian split']),
+    X('Romanian Deadlift', 'Hamstrings', ['Single-leg'])],
+  Cable: [X('Lat Pulldown', 'Back', ['Wide grip', 'Close grip', 'Single-arm']), X('Seated Row', 'Back', ['Wide grip', 'Single-arm']),
+    X('Triceps Pushdown', 'Triceps', ['Rope', 'Bar', 'Single-arm']), X('Face Pull', 'Shoulders'),
+    X('Chest Fly', 'Chest', ['High-to-low', 'Low-to-high', 'Single-arm']), X('Curl', 'Biceps', ['Rope', 'Single-arm'])],
+  Machine: [X('Leg Press', 'Quads', ['Single-leg', 'Narrow stance']), X('Leg Extension', 'Quads', ['Single-leg']),
+    X('Leg Curl', 'Hamstrings', ['Seated', 'Lying', 'Single-leg']), X('Chest Press', 'Chest', ['Incline']), X('Pec Deck', 'Chest', ['Reverse'])],
+  Bodyweight: [X('Pull-Up', 'Back', ['Chin-up', 'Wide grip', 'Weighted']), X('Push-Up', 'Chest', ['Incline', 'Decline', 'Diamond']),
+    X('Dip', 'Triceps', ['Weighted']), X('Plank', 'Core', ['Side'])],
+  Kettlebell: [X('Swing', 'Glutes', ['Single-arm']), X('Goblet Squat', 'Quads', ['Paused']), X('Turkish Get-Up', 'Full body')],
+  Band: [X('Pull-Apart', 'Shoulders'), X('Curl', 'Biceps'), X('Triceps Extension', 'Triceps')]
+};
+const MUSCLES = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Quads', 'Hamstrings', 'Glutes', 'Calves', 'Core', 'Full body'];
+const START_W = { Barbell: 95, Dumbbell: 30, Cable: 50, Machine: 90, Bodyweight: 0, Kettlebell: 35, Band: 0 };
+const FAVS = [
+  { equip: 'Barbell', base: 'Back Squat', vars: [] },
+  { equip: 'Barbell', base: 'Bench Press', vars: ['Close grip'] },
+  { equip: 'Cable', base: 'Lat Pulldown', vars: [] },
+  { equip: 'Dumbbell', base: 'Curl', vars: ['Hammer'] }
+];
+const DAY = 86400000;
+const S = (w, r, n) => Array.from({ length: n }, () => ({ w: w, r: r, fail: false, tempo: false }));
+const I = (equip, base, vars, group, sets) => ({ equip: equip, base: base, vars: vars, group: group, sets: sets });
+const withFail = (sets) => sets.map((x, i) => (i === sets.length - 1 ? Object.assign({}, x, { fail: true }) : x));
+const mkSample = () => {
+  const now = Date.now();
+  return [
+    { id: 'sample-h5', at: now - 2 * DAY, title: 'Lower body', mins: 58, items: [
+      I('Barbell', 'Back Squat', [], null, S(225, 5, 5)), I('Barbell', 'Romanian Deadlift', [], null, S(185, 8, 3)),
+      I('Dumbbell', 'Lunge', ['Bulgarian split'], 'A', S(40, 10, 3)), I('Bodyweight', 'Plank', [], 'A', S(0, 45, 3))] },
+    { id: 'sample-h4', at: now - 4 * DAY, title: 'Upper body', mins: 51, items: [
+      I('Barbell', 'Bench Press', ['Close grip'], null, S(165, 6, 4)), I('Cable', 'Lat Pulldown', [], 'A', S(120, 10, 3)),
+      I('Dumbbell', 'Shoulder Press', ['Seated'], 'A', S(45, 10, 3)), I('Cable', 'Triceps Pushdown', ['Rope'], null, withFail(S(60, 12, 3))),
+      I('Dumbbell', 'Curl', ['Hammer'], null, S(30, 12, 3))] },
+    { id: 'sample-h3', at: now - 6 * DAY, title: 'Full body', mins: 45, items: [
+      I('Barbell', 'Deadlift', [], null, S(275, 5, 3)), I('Bodyweight', 'Pull-Up', [], null, withFail(S(0, 8, 3))),
+      I('Dumbbell', 'Bench Press', [], null, S(60, 10, 3))] },
+    { id: 'sample-h2', at: now - 9 * DAY, title: 'Lower body', mins: 55, items: [
+      I('Barbell', 'Back Squat', [], null, S(215, 5, 5)), I('Barbell', 'Romanian Deadlift', [], null, S(175, 8, 3)),
+      I('Dumbbell', 'Lunge', ['Bulgarian split'], null, S(35, 10, 3))] },
+    { id: 'sample-h1', at: now - 11 * DAY, title: 'Upper body', mins: 50, items: [
+      I('Barbell', 'Bench Press', ['Close grip'], null, S(160, 6, 4)), I('Cable', 'Lat Pulldown', [], null, S(110, 10, 3)),
+      I('Dumbbell', 'Curl', ['Hammer'], null, S(25, 12, 3))] }
+  ];
+};
+const keyOf = (e) => e.equip + '|' + e.base + '|' + e.vars.join(',');
+const e1rm = (w, r) => (w > 0 && r > 0 ? w * (1 + r / 30) : 0);
+const rel = (at) => {
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+  const d1 = new Date(at); d1.setHours(0, 0, 0, 0);
+  const n = Math.round((d0 - d1) / DAY);
+  if (n <= 0) return 'today';
+  if (n === 1) return 'yesterday';
+  if (n < 7) return n + ' days ago';
+  return new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+};
+const fullDate = (at) => new Date(at).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+const summary = (sets) => {
+  const w0 = sets.length ? sets[0].w : 0;
+  if (sets.every((x) => x.w === w0)) return (w0 ? w0 + ' lb × ' : '') + sets.map((x) => x.r).join(', ');
+  return sets.map((x) => x.w + '×' + x.r).join(', ');
+};
+const mmss = (sec) => Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+const STORE_KEY = 'garage-log-v1';
+const PERSIST = ['lib', 'custom', 'favs', 'history', 'items', 'nextId', 'startedAt', 'restDefault', 'restEnd', 'restTotal', 'recents', 'open'];
+const nameOf = (e) => e.equip + ' ' + e.base;
+const TITLES = { equip: 'Add exercise', exercise: 'Pick exercise', variation: 'Any variation?' };
+const STEPS = { equip: 'Step 1 of 3 · Equipment', exercise: 'Step 2 of 3', variation: 'Step 3 of 3' };
+
+class App extends Component {
+  constructor(props) {
+    super(props);
+    this.state = {
+      screen: 'workout', equip: null, base: null, vars: [], query: '', items: [], nextId: 1, ssFor: null, ssDraft: [], target: 'log', open: {}, favOpen: false,
+      tab: 'log', lib: JSON.parse(JSON.stringify(LIB)), custom: [], favs: FAVS.map((f) => ({ equip: f.equip, base: f.base, vars: f.vars.slice() })),
+      libQuery: '', libFilter: 'All', ed: null, favReorder: false, dragI: null, dragDy: 0, history: [], startedAt: null,
+      restEnd: null, restTotal: 90, restDefault: 90, histOpen: null, histConfirm: false, histView: 'workouts',
+      recents: [
+        { equip: 'Dumbbell', base: 'Bench Press', vars: ['Incline'] },
+        { equip: 'Cable', base: 'Lat Pulldown', vars: [] },
+        { equip: 'Barbell', base: 'Back Squat', vars: [] }
+      ]
+    };
+    this.state.importPending = null; this.state.importError = ''; this.state.persisted = false;
+    try {
+      const raw = localStorage.getItem(STORE_KEY);
+      if (raw) {
+        const d = JSON.parse(raw);
+        PERSIST.forEach((k) => { if (d[k] !== undefined) this.state[k] = d[k]; });
+      }
+    } catch (err) {}
+  }
+  snapshot() {
+    const d = { app: 'garage-log', version: 1, savedAt: Date.now() };
+    PERSIST.forEach((k) => { d[k] = this.state[k]; });
+    return d;
+  }
+  save() {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(this.snapshot())); } catch (err) {}
+  }
+  componentDidUpdate() {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => this.save(), 250);
+  }
+  exportData() {
+    const blob = new Blob([JSON.stringify(this.snapshot(), null, 1)], { type: 'application/json' });
+    const name = 'garage-log-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+    const file = typeof File !== 'undefined' ? new File([blob], name, { type: 'application/json' }) : null;
+    if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file], title: 'Garage Log backup' }).catch(() => {});
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+  pickImport(e) {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => {
+      try {
+        const d = JSON.parse(rd.result);
+        if (d.app !== 'garage-log' || !d.lib || !Array.isArray(d.history)) throw new Error('bad');
+        this.setState({ importPending: d, importError: '' });
+      } catch (err) { this.setState({ importError: "That file isn't a Garage Log backup.", importPending: null }); }
+    };
+    rd.readAsText(f);
+  }
+  confirmImport() {
+    const d = this.state.importPending;
+    if (!d) return;
+    const patch = { importPending: null, importError: '', screen: 'workout', ssFor: null, ed: null, histOpen: null };
+    PERSIST.forEach((k) => { if (d[k] !== undefined) patch[k] = d[k]; });
+    this.setState(patch);
+  }
+  componentDidMount() {
+    this.tick = setInterval(() => {
+      const e = this.state.restEnd;
+      if (!e) { this.buzzed = false; return; }
+      if (Date.now() >= e && !this.buzzed) {
+        this.buzzed = true;
+        try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (err) {}
+      }
+      if (Date.now() > e + 4000) { this.buzzed = false; this.setState({ restEnd: null }); }
+      else this.forceUpdate();
+    }, 250);
+    this.onHide = () => { if (document.visibilityState === 'hidden') this.save(); };
+    document.addEventListener('visibilitychange', this.onHide);
+    window.addEventListener('pagehide', this.onHide);
+    try {
+      if (navigator.storage && navigator.storage.persist) {
+        navigator.storage.persist().then((ok) => this.setState({ persisted: !!ok })).catch(() => {});
+      }
+    } catch (err) {}
+  }
+  componentWillUnmount() {
+    clearInterval(this.tick);
+    document.removeEventListener('visibilitychange', this.onHide);
+    window.removeEventListener('pagehide', this.onHide);
+  }
+  findLast(ex) {
+    const k = keyOf(ex);
+    for (const h of this.state.history) {
+      const it = h.items.find((x) => keyOf(x) === k);
+      if (it) return { at: h.at, sets: it.sets };
+    }
+    return null;
+  }
+  mk(ex, id, group) {
+    const last = this.findLast(ex);
+    return { id: id, equip: ex.equip, base: ex.base, vars: ex.vars.slice(), group: group,
+      lastText: last ? 'Last ' + rel(last.at) + ': ' + summary(last.sets) : 'First time logging this',
+      sets: last ? last.sets.map((x) => ({ w: x.w, r: x.r, done: false, fail: false, tempo: false }))
+        : [{ w: START_W[ex.equip] || 0, r: 10, done: false, fail: false, tempo: false }] };
+  }
+  muscleOf(e) {
+    const arr = this.state.lib[e.equip] || [];
+    const x = arr.find((y) => y.name === e.base);
+    return x ? x.muscle : null;
+  }
+  toggleDone(id, i) {
+    const s = this.state;
+    const items = s.items.map((it) => (it.id === id
+      ? Object.assign({}, it, { sets: it.sets.map((st, j) => (j === i ? Object.assign({}, st, { done: !st.done }) : st)) }) : it));
+    const it = items.find((x) => x.id === id);
+    const patch = { items: items };
+    if (it.sets[i].done) {
+      const roundDone = !it.group || items.filter((x) => x.group === it.group).every((x) => !x.sets[i] || x.sets[i].done);
+      if (roundDone) { patch.restEnd = Date.now() + s.restDefault * 1000; patch.restTotal = s.restDefault; }
+    }
+    this.setState(patch);
+  }
+  loadWorkout(h) {
+    const s = this.state;
+    let id = s.nextId;
+    const items = h.items.map((x) => ({ id: id++, equip: x.equip, base: x.base, vars: x.vars.slice(), group: x.group,
+      lastText: 'Last ' + rel(h.at) + ': ' + summary(x.sets),
+      sets: x.sets.map((st) => ({ w: st.w, r: st.r, done: false, fail: false, tempo: false })) }));
+    this.setState({ items: items, nextId: id, startedAt: Date.now(), tab: 'log', histOpen: null, histConfirm: false, open: {}, restEnd: null });
+  }
+  add(ex) {
+    const s = this.state;
+    const key = (e) => e.equip + '|' + e.base + '|' + e.vars.join(',');
+    const recents = [ex].concat(s.recents.filter((r) => key(r) !== key(ex))).slice(0, 4);
+    const reset = { recents: recents, screen: 'workout', equip: null, base: null, vars: [], query: '' };
+    if (s.target === 'superset') {
+      this.setState(Object.assign(reset, { ssDraft: s.ssDraft.concat([{ equip: ex.equip, base: ex.base, vars: ex.vars.slice() }]) }));
+      return;
+    }
+    this.setState(Object.assign(reset, { items: s.items.concat([this.mk(ex, s.nextId, null)]), nextId: s.nextId + 1, startedAt: s.startedAt || Date.now() }));
+  }
+  toggleFav(eq, b, vars) {
+    const k = (f) => f.equip + '|' + f.base + '|' + f.vars.join(',');
+    const key = eq + '|' + b + '|' + vars.join(',');
+    const favs = this.state.favs;
+    const has = favs.some((f) => k(f) === key);
+    this.setState({ favs: has ? favs.filter((f) => k(f) !== key) : favs.concat([{ equip: eq, base: b, vars: vars.slice() }]) });
+  }
+  dragMove(e) {
+    const d = this.drag;
+    if (!d) return;
+    let dy = e.clientY - d.startY;
+    const last = this.state.favs.length - 1;
+    const target = Math.max(0, Math.min(last, d.i + Math.round(dy / d.h)));
+    let favs = this.state.favs;
+    if (target !== d.i) {
+      favs = favs.slice();
+      const moved = favs.splice(d.i, 1)[0];
+      favs.splice(target, 0, moved);
+      d.startY += (target - d.i) * d.h;
+      d.i = target;
+      dy = e.clientY - d.startY;
+    }
+    this.setState({ favs: favs, dragI: d.i, dragDy: dy });
+  }
+  dragEnd() {
+    this.drag = null;
+    this.setState({ dragI: null, dragDy: 0 });
+  }
+  moveFav(i, dir) {
+    const favs = this.state.favs.slice();
+    const j = i + dir;
+    if (j < 0 || j >= favs.length) return;
+    const tmp = favs[i]; favs[i] = favs[j]; favs[j] = tmp;
+    this.setState({ favs: favs });
+  }
+  updEd(patch) { this.setState({ ed: Object.assign({}, this.state.ed, patch) }); }
+  openEd(eq, name) {
+    const ex = eq ? this.state.lib[eq].find((x) => x.name === name) : null;
+    this.setState({ ed: ex ? { origEq: eq, origName: name, name: ex.name, equip: eq, muscle: ex.muscle, vars: ex.vars.slice(), newVar: '' }
+      : { origEq: null, origName: null, name: '', equip: null, muscle: null, vars: [], newVar: '' } });
+  }
+  addEdVar() {
+    const d = this.state.ed;
+    const v = d.newVar.trim();
+    if (!v) return;
+    this.updEd({ vars: d.vars.indexOf(v) >= 0 ? d.vars : d.vars.concat([v]), newVar: '' });
+  }
+  copyLib() { const lib = {}; Object.keys(this.state.lib).forEach((k) => { lib[k] = this.state.lib[k].slice(); }); return lib; }
+  saveEd() {
+    const s = this.state, d = s.ed;
+    const name = d.name.trim();
+    if (!name || !d.equip || !d.muscle) return;
+    const lib = this.copyLib();
+    const entry = { name: name, muscle: d.muscle, vars: d.vars.slice() };
+    const i = d.origName ? lib[d.origEq].findIndex((x) => x.name === d.origName) : -1;
+    if (i >= 0 && d.origEq === d.equip) lib[d.equip][i] = entry;
+    else { if (i >= 0) lib[d.origEq].splice(i, 1); lib[d.equip].push(entry); }
+    const oldKey = d.origEq + '|' + d.origName, newKey = d.equip + '|' + name;
+    const favs = s.favs.map((f) => (d.origName && f.equip === d.origEq && f.base === d.origName
+      ? { equip: d.equip, base: name, vars: f.vars.filter((v) => d.vars.indexOf(v) >= 0) } : f));
+    const custom = d.origName ? s.custom.map((c) => (c === oldKey ? newKey : c)) : s.custom.concat([newKey]);
+    this.setState({ lib: lib, favs: favs, custom: custom, ed: null, libFilter: d.origName ? s.libFilter : d.equip, libQuery: d.origName ? s.libQuery : '' });
+  }
+  deleteEd() {
+    const s = this.state, d = s.ed;
+    if (!d || !d.origName) return;
+    const lib = this.copyLib();
+    lib[d.origEq] = lib[d.origEq].filter((x) => x.name !== d.origName);
+    this.setState({ lib: lib, ed: null, favs: s.favs.filter((f) => !(f.equip === d.origEq && f.base === d.origName)),
+      custom: s.custom.filter((c) => c !== d.origEq + '|' + d.origName) });
+  }
+  finish() {
+    const s = this.state;
+    if (!s.items.length) return;
+    const anyDone = s.items.some((it) => it.sets.some((x) => x.done));
+    const items = s.items.map((it) => ({ equip: it.equip, base: it.base, vars: it.vars.slice(), group: it.group,
+      sets: it.sets.filter((x) => !anyDone || x.done).map((x) => ({ w: Number(x.w) || 0, r: Number(x.r) || 0, fail: x.fail, tempo: x.tempo })) }))
+      .filter((it) => it.sets.length);
+    const count = {};
+    items.forEach((it) => { const m = this.muscleOf(it); if (m) count[m] = (count[m] || 0) + it.sets.length; });
+    const top = Object.keys(count).sort((a, b) => count[b] - count[a]).slice(0, 2);
+    const mins = s.startedAt ? Math.max(1, Math.round((Date.now() - s.startedAt) / 60000)) : 1;
+    this.setState({ history: [{ id: 'sample-h' + Date.now(), at: Date.now(), title: top.length ? top.join(' & ') : 'Workout', mins: mins, items: items }].concat(s.history),
+      items: [], startedAt: null, open: {}, tab: 'history', histView: 'workouts', restEnd: null });
+  }
+  upd(id, fn) { this.setState({ items: this.state.items.map((it) => (it.id === id ? fn(it) : it)) }); }
+  updSet(id, i, patch) {
+    this.upd(id, (it) => Object.assign({}, it, { sets: it.sets.map((st, j) => (j === i ? Object.assign({}, st, patch(st)) : st)) }));
+  }
+  letterFor(first) {
+    if (first.group) return first.group;
+    const used = this.state.items.map((x) => x.group).filter(Boolean);
+    return 'ABCDEFGH'.split('').find((l) => used.indexOf(l) < 0) || 'A';
+  }
+  saveSuperset() {
+    const s = this.state;
+    const first = s.items.find((x) => x.id === s.ssFor);
+    if (!first || !s.ssDraft.length) return;
+    const g = this.letterFor(first);
+    let id = s.nextId;
+    const rounds = Math.max.apply(null, s.items.filter((x) => x.id === first.id || (first.group && x.group === first.group)).map((x) => x.sets.length));
+    const news = s.ssDraft.map((ex) => {
+      const it = this.mk(ex, id++, g);
+      while (it.sets.length < rounds) it.sets.push(Object.assign({}, it.sets[0]));
+      return it;
+    });
+    const items = s.items.map((x) => (x.id === first.id ? Object.assign({}, x, { group: g }) : x));
+    let last = -1;
+    items.forEach((x, i) => { if (x.group === g) last = i; });
+    items.splice.apply(items, [last + 1, 0].concat(news));
+    this.setState({ items: items, nextId: id, ssFor: null, ssDraft: [] });
+  }
+  clean(items) {
+    const count = {};
+    items.forEach((x) => { if (x.group) count[x.group] = (count[x.group] || 0) + 1; });
+    return items.map((x) => (x.group && count[x.group] < 2 ? Object.assign({}, x, { group: null }) : x));
+  }
+  removeItem(id) { this.setState({ items: this.clean(this.state.items.filter((x) => x.id !== id)) }); }
+  ungroup(g) { this.setState({ items: this.state.items.map((x) => (x.group === g ? Object.assign({}, x, { group: null }) : x)) }); }
+  addRound(g) {
+    this.setState({ items: this.state.items.map((x) => (x.group === g
+      ? Object.assign({}, x, { sets: x.sets.concat([Object.assign({}, x.sets[x.sets.length - 1], { done: false })]) }) : x)) });
+  }
+  renderVals() {
+    const s = this.state;
+    const label = (e) => e.equip + ' ' + e.base;
+    const go = (patch) => () => this.setState(patch);
+    const all = [];
+    Object.keys(s.lib).forEach((eq) => s.lib[eq].forEach((b) => all.push({ equip: eq, base: b.name })));
+    const q = s.query.trim().toLowerCase();
+    const results = q ? all.filter((e) => label(e).toLowerCase().indexOf(q) >= 0).slice(0, 12)
+      .map((e) => ({ label: label(e), pick: go({ screen: 'variation', equip: e.equip, base: e.base, vars: [] }) })) : [];
+    const ssItem = s.items.find((x) => x.id === s.ssFor) || null;
+    const now = Date.now();
+    const best = {};
+    const prs = {};
+    s.history.forEach((h) => h.items.forEach((it) => it.sets.forEach((st) => {
+      const k = keyOf(it), v = e1rm(st.w, st.r);
+      if (v <= 0) return;
+      if (best[k] === undefined || v > best[k]) best[k] = v;
+      if (!prs[k] || v > prs[k].v || (v === prs[k].v && h.at < prs[k].at)) prs[k] = { v: v, w: st.w, r: st.r, at: h.at, it: it };
+    })));
+    const items = s.items.map((it) => {
+      return {
+        title: label(it), varsText: it.vars.join(' · '), hasVars: it.vars.length > 0, lastText: it.lastText || '',
+        remove: () => this.removeItem(it.id),
+        addSet: () => this.upd(it.id, (x) => Object.assign({}, x, { sets: x.sets.concat([Object.assign({}, x.sets[x.sets.length - 1], { done: false })]) })),
+        startSuperset: () => this.setState({ ssFor: it.id, ssDraft: [] }),
+        sets: it.sets.map((st, i) => ({
+          n: i + 1, wVal: String(st.w), rVal: String(st.r),
+          done: st.done, notDone: !st.done, fail: st.fail, noFail: !st.fail, tempo: st.tempo, noTempo: !st.tempo,
+          onW: (e) => { const v = e.target.value.replace(/[^0-9.]/g, ''); this.updSet(it.id, i, () => ({ w: v })); },
+          onR: (e) => { const v = e.target.value.replace(/[^0-9]/g, ''); this.updSet(it.id, i, () => ({ r: v })); },
+          wDown: () => this.updSet(it.id, i, (x) => ({ w: Math.max(0, (Number(x.w) || 0) - 5) })),
+          wUp: () => this.updSet(it.id, i, (x) => ({ w: (Number(x.w) || 0) + 5 })),
+          rDown: () => this.updSet(it.id, i, (x) => ({ r: Math.max(0, (Number(x.r) || 0) - 1) })),
+          rUp: () => this.updSet(it.id, i, (x) => ({ r: (Number(x.r) || 0) + 1 })),
+          toggleDone: () => this.toggleDone(it.id, i),
+          isPR: !!st.done && best[keyOf(it)] !== undefined && e1rm(Number(st.w) || 0, Number(st.r) || 0) > best[keyOf(it)] + 0.01,
+          toggleFail: () => this.updSet(it.id, i, (x) => ({ fail: !x.fail })),
+          toggleTempo: () => this.updSet(it.id, i, (x) => ({ tempo: !x.tempo }))
+        }))
+      };
+    });
+    const blocks = [];
+    const seen = {};
+    s.items.forEach((it, k) => {
+      if (!it.group) { blocks.push(Object.assign({ isSingle: true, isGroup: false }, items[k])); return; }
+      const g = it.group;
+      if (seen[g]) return;
+      seen[g] = true;
+      const idx = [];
+      s.items.forEach((x, j) => { if (x.group === g) idx.push(j); });
+      const nR = Math.max.apply(null, idx.map((j) => s.items[j].sets.length));
+      const rounds = [];
+      for (let i = 0; i < nR; i++) {
+        const rows = [];
+        idx.forEach((j, m) => {
+          const st = s.items[j].sets[i];
+          if (st) rows.push(Object.assign({}, items[j].sets[i], { code: g + (m + 1), name: s.items[j].base,
+            short: g + (m + 1) + ' ' + (st.w === '' ? 0 : st.w) + '×' + (st.r === '' ? 0 : st.r) }));
+        });
+        const doneN = rows.filter((r) => r.done).length;
+        const key = g + '-' + i;
+        const collapsed = doneN === rows.length && !s.open[key];
+        rounds.push({ n: i + 1, rows: rows, collapsed: collapsed, expanded: !collapsed,
+          progress: doneN + ' of ' + rows.length + ' done', summary: rows.map((r) => r.short).join(' · '),
+          expand: () => { const o = Object.assign({}, this.state.open); o[key] = true; this.setState({ open: o }); } });
+      }
+      const doneRounds = rounds.filter((r) => r.rows.every((x) => x.done)).length;
+      blocks.push({ isSingle: false, isGroup: true, letter: g,
+        summary: idx.length + ' exercises · ' + doneRounds + ' of ' + nR + ' rounds done',
+        members: idx.map((j, m) => ({ code: g + (m + 1), title: label(s.items[j]), varsText: s.items[j].vars.join(' · '), lastText: s.items[j].lastText || '',
+          hasVars: s.items[j].vars.length > 0, remove: () => this.removeItem(s.items[j].id) })),
+        rounds: rounds, ungroup: () => this.ungroup(g), addRound: () => this.addRound(g),
+        addExercise: () => this.setState({ ssFor: s.items[idx[0]].id, ssDraft: [] }) });
+    });
+    const curEx = s.equip && s.base ? s.lib[s.equip].find((x) => x.name === s.base) : null;
+    const curVars = curEx ? curEx.vars : [];
+    const lq = s.libQuery.trim().toLowerCase();
+    const favKey = (eq, b, v) => s.favs.some((f) => f.equip === eq && f.base === b && f.vars.join(',') === v.join(','));
+    const ed = s.ed;
+    const edValid = !!(ed && ed.name.trim() && ed.equip && ed.muscle);
+    const row = (eq, b, v, withEq) => {
+      const fav = favKey(eq, b, v);
+      const ex = s.lib[eq].find((x) => x.name === b) || { muscle: '', vars: [] };
+      const n = ex.vars.length;
+      return { name: withEq ? eq + ' ' + b : b, varsText: v.join(' · '), hasVars: v.length > 0, fav: fav, notFav: !fav,
+        muscle: ex.muscle || 'No muscle', varCount: n ? n + ' variation' + (n > 1 ? 's' : '') : 'No variations',
+        custom: s.custom.indexOf(eq + '|' + b) >= 0, toggle: () => this.toggleFav(eq, b, v), edit: () => this.openEd(eq, b),
+        reordering: false, notReordering: true };
+    };
+    const libGroups = [];
+    if (s.libFilter === 'Favorites') {
+      const ro = s.favReorder && !lq;
+      const rows = s.favs.map((f, i) => ({ f: f, i: i })).filter((o) => !lq || nameOf(o.f).toLowerCase().indexOf(lq) >= 0).map((o) => {
+        const i = o.i, last = s.favs.length - 1;
+        const dragging = ro && s.dragI === i;
+        return Object.assign(row(o.f.equip, o.f.base, o.f.vars, true), { reordering: ro, notReordering: !ro,
+          bg: dragging ? '#2A2E34' : '#1C1F23', z: dragging ? 2 : 1, dy: dragging ? Math.round(s.dragDy) : 0,
+          shadow: dragging ? '0 8px 24px rgba(0,0,0,.5)' : 'none',
+          dragStart: (e) => {
+            try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) {}
+            this.drag = { i: i, startY: e.clientY, h: e.currentTarget.offsetHeight + 1 };
+            this.setState({ dragI: i, dragDy: 0 });
+          },
+          key: (e) => {
+            if (e.key === 'ArrowUp' && i > 0) { e.preventDefault(); this.moveFav(i, -1); }
+            if (e.key === 'ArrowDown' && i < last) { e.preventDefault(); this.moveFav(i, 1); }
+          } });
+      });
+      if (rows.length) libGroups.push({ name: 'Favorites', count: String(rows.length), rows: rows,
+        canReorder: rows.length > 1 && !lq, reorderLabel: ro ? 'Done' : 'Reorder',
+        toggleReorder: () => this.setState({ favReorder: !this.state.favReorder }) });
+    } else {
+      Object.keys(s.lib).filter((eq) => s.libFilter === 'All' || s.libFilter === eq).forEach((eq) => {
+        const rows = s.lib[eq].filter((b) => !lq || (eq + ' ' + b.name).toLowerCase().indexOf(lq) >= 0).map((b) => row(eq, b.name, [], false));
+        if (rows.length) libGroups.push({ name: eq, count: String(rows.length), rows: rows, canReorder: false });
+      });
+    }
+    let libTotal = 0;
+    Object.keys(s.lib).forEach((eq) => { libTotal += s.lib[eq].length; });
+    const tabColor = (t) => (s.tab === t ? '#F2621F' : '#9AA3AB');
+    const restLeft = s.restEnd ? Math.max(0, Math.ceil((s.restEnd - now) / 1000)) : 0;
+    const restActive = !!s.restEnd;
+    const weekHist = s.history.filter((h) => now - h.at < 7 * DAY);
+    const mcount = {};
+    let weekSets = 0;
+    weekHist.forEach((h) => h.items.forEach((it) => { const m = this.muscleOf(it); if (m) { mcount[m] = (mcount[m] || 0) + it.sets.length; weekSets += it.sets.length; } }));
+    s.items.forEach((it) => { const m = this.muscleOf(it); const n = it.sets.filter((x) => x.done).length; if (m && n) { mcount[m] = (mcount[m] || 0) + n; weekSets += n; } });
+    const maxM = Math.max.apply(null, [20].concat(Object.keys(mcount).map((m) => mcount[m])));
+    const muscleRows = Object.keys(mcount).sort((a, b) => mcount[b] - mcount[a]).map((m) => ({
+      name: m, count: mcount[m] + ' set' + (mcount[m] === 1 ? '' : 's'), pct: Math.round(mcount[m] / maxM * 100),
+      fill: mcount[m] >= 10 ? '#F2621F' : '#9C4A22' }));
+    const untrained = MUSCLES.filter((m) => m !== 'Full body' && !mcount[m]);
+    const prList = Object.keys(prs).map((k) => prs[k]).sort((a, b) => b.at - a.at || b.v - a.v).slice(0, 8).map((p) => ({
+      name: nameOf(p.it), varsText: p.it.vars.join(' · '), hasVars: p.it.vars.length > 0,
+      set: p.w + ' lb × ' + p.r, est: 'Est. 1RM ' + Math.round(p.v) + ' lb', when: rel(p.at) }));
+    const hd = s.histOpen ? s.history.find((h) => h.id === s.histOpen) : null;
+    let hdMeta = '';
+    let hdExercises = [];
+    if (hd) {
+      let n = 0, vol = 0;
+      hd.items.forEach((it) => it.sets.forEach((st) => { n++; vol += st.w * st.r; }));
+      hdMeta = hd.mins + ' min · ' + n + (n === 1 ? ' set' : ' sets') + (vol ? ' · ' + vol.toLocaleString('en-US') + ' lb volume' : '');
+      hdExercises = hd.items.map((it) => {
+        const mem = it.group ? hd.items.filter((x) => x.group === it.group) : [];
+        const code = it.group ? it.group + (mem.indexOf(it) + 1) : '';
+        return { code: code, hasCode: !!code, name: nameOf(it), varsText: it.vars.join(' · '), hasVars: it.vars.length > 0,
+          muscle: this.muscleOf(it) || '',
+          sets: it.sets.map((st, i) => ({ n: String(i + 1), text: (st.w ? st.w + ' lb × ' : '') + st.r, fail: st.fail, tempo: st.tempo })) };
+      });
+    }
+    const ssMem = ssItem ?(ssItem.group ? s.items.filter((x) => x.group === ssItem.group) : [ssItem]) : [];
+    return {
+      blocks: blocks, isEmpty: items.length === 0,
+      histEmpty: s.history.length === 0, hasSample: s.history.some((h) => String(h.id).indexOf('sample-') === 0),
+      loadSample: () => this.setState({ history: mkSample().concat(this.state.history).sort((a, b) => b.at - a.at) }),
+      removeSample: () => this.setState({ history: this.state.history.filter((h) => String(h.id).indexOf('sample-') !== 0) }),
+      exportData: () => this.exportData(), pickImport: (e) => this.pickImport(e),
+      importPending: !!s.importPending, importError: s.importError,
+      importWhen: s.importPending ? new Date(s.importPending.savedAt || Date.now()).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '',
+      importCount: s.importPending ? s.importPending.history.length + ' workout' + (s.importPending.history.length === 1 ? '' : 's') : '',
+      cancelImport: go({ importPending: null }), confirmImport: () => this.confirmImport(),
+      storageNote: s.persisted ? 'Storage is marked as persistent on this device.' : 'Tip: add the app to your home screen so your phone keeps its data.',
+      restActive: restActive, restRunning: restActive && restLeft > 0, restDone: restActive && restLeft === 0,
+      restText: mmss(restLeft), restPct: s.restTotal ? Math.round(restLeft / s.restTotal * 100) : 0,
+      restDefaultText: 'Default ' + mmss(s.restDefault),
+      restPlus: () => this.setState({ restEnd: this.state.restEnd + 15000, restTotal: this.state.restTotal + 15 }),
+      restMinus: () => this.setState({ restEnd: Math.max(Date.now(), this.state.restEnd - 15000) }),
+      restSkip: go({ restEnd: null }),
+      restCycle: () => { const opts = [60, 90, 120, 180]; const i = opts.indexOf(this.state.restDefault); this.setState({ restDefault: opts[(i + 1) % opts.length] }); },
+      isWorkouts: s.histView === 'workouts', isProgress: s.histView === 'progress', notWorkouts: s.histView !== 'workouts', notProgress: s.histView !== 'progress',
+      showWorkouts: go({ histView: 'workouts' }), showProgress: go({ histView: 'progress' }),
+      muscleRows: muscleRows, hasMuscleRows: muscleRows.length > 0, untrained: untrained.join(', '), hasUntrained: untrained.length > 0,
+      weekSets: String(weekSets), weekWorkouts: String(weekHist.length),
+      prList: prList, hasPRs: prList.length > 0,
+      hdOpen: !!hd, hdDate: hd ? fullDate(hd.at) : '', hdTitle: hd ? hd.title : '', hdMeta: hd ? hdMeta : '',
+      hdExercises: hdExercises, closeHd: go({ histOpen: null, histConfirm: false }),
+      hdConfirm: !!hd && s.histConfirm, hdNoConfirm: !(hd && s.histConfirm),
+      hdRepeat: () => { if (this.state.items.length && !this.state.histConfirm) this.setState({ histConfirm: true }); else this.loadWorkout(hd); },
+      hdCancelConfirm: go({ histConfirm: false }),
+      dragMove: (e) => this.dragMove(e), dragEnd: () => this.dragEnd(),
+      isLog: s.tab === 'log', isLibrary: s.tab === 'library', isHistory: s.tab === 'history', notLog: s.tab !== 'log',
+      logTabColor: tabColor('log'), libTabColor: tabColor('library'), histTabColor: tabColor('history'),
+      goLog: go({ tab: 'log' }), goLibrary: go({ tab: 'library' }), goHistory: go({ tab: 'history' }),
+      logStatus: items.length ? 'In progress · ' + items.length + ' exercise' + (items.length > 1 ? 's' : '') : 'Ready when you are',
+      bannerText: restActive && restLeft > 0 ? 'Resting · ' + mmss(restLeft) : items.length ? 'Workout in progress · ' + items.length + ' exercise' + (items.length > 1 ? 's' : '') : 'No workout running',
+      bannerCta: items.length ? 'Resume' : 'Start',
+      finish: () => this.finish(),
+      libQuery: s.libQuery, onLibSearch: (e) => this.setState({ libQuery: e.target.value }),
+      libCount: libTotal + ' exercises · ' + s.favs.length + ' favorites',
+      libFilters: ['All', 'Favorites'].concat(Object.keys(s.lib)).map((f) => ({ label: f, on: s.libFilter === f, off: s.libFilter !== f, pick: go({ libFilter: f, favReorder: false }) })),
+      libGroups: libGroups, libEmpty: libGroups.length === 0,
+      history: s.history.map((h) => {
+        let n = 0;
+        h.items.forEach((it) => { n += it.sets.length; });
+        return { date: rel(h.at) === 'today' ? 'Today · ' + fullDate(h.at) : fullDate(h.at), title: h.title, meta: h.mins + ' min · ' + n + (n === 1 ? ' set' : ' sets'),
+          open: go({ histOpen: h.id, histConfirm: false }),
+          lines: h.items.map((it) => {
+            const mem = it.group ? h.items.filter((x) => x.group === it.group) : [];
+            const code = it.group ? it.group + (mem.indexOf(it) + 1) : '';
+            const w0 = it.sets[0].w, r0 = it.sets[0].r;
+            const same = it.sets.every((x) => x.w === w0 && x.r === r0);
+            return { code: code, hasCode: !!code, name: nameOf(it) + (it.vars.length ? ' (' + it.vars.join(', ') + ')' : ''),
+              detail: same ? it.sets.length + ' × ' + r0 + (w0 ? ' · ' + w0 + ' lb' : '') : summary(it.sets) };
+          }) };
+      }),
+      historyCount: s.history.length + ' workouts · ' + weekHist.length + ' this week',
+      edOpen: !!ed, edTitle: ed && ed.origName ? 'Edit exercise' : 'New exercise', edIsExisting: !!(ed && ed.origName),
+      openNew: () => this.openEd(null, null), closeEd: go({ ed: null }),
+      edName: ed ? ed.name : '', onEdName: (e) => this.updEd({ name: e.target.value }),
+      edEquipChips: Object.keys(s.lib).map((eq) => ({ label: eq, on: !!ed && ed.equip === eq, off: !(ed && ed.equip === eq), pick: () => this.updEd({ equip: eq }) })),
+      edMuscleChips: MUSCLES.map((m) => ({ label: m, on: !!ed && ed.muscle === m, off: !(ed && ed.muscle === m), pick: () => this.updEd({ muscle: m }) })),
+      edVars: ed ? ed.vars.map((v) => ({ label: v, remove: () => this.updEd({ vars: this.state.ed.vars.filter((x) => x !== v) }) })) : [],
+      edNoVars: !!ed && ed.vars.length === 0,
+      edNewVar: ed ? ed.newVar : '', onEdNewVar: (e) => this.updEd({ newVar: e.target.value }),
+      onEdVarKey: (e) => { if (e.key === 'Enter') { e.preventDefault(); this.addEdVar(); } },
+      addEdVar: () => this.addEdVar(),
+      edCanSave: edValid, edCantSave: !edValid,
+      saveEd: () => this.saveEd(), deleteEd: () => this.deleteEd(),
+      edConfirmDel: !!(ed && ed.confirmDel), edNoConfirmDel: !(ed && ed.confirmDel),
+      edDelName: ed && ed.origName ? ed.origEq + ' ' + ed.origName : '',
+      askDel: () => this.updEd({ confirmDel: true }), cancelDel: () => this.updEd({ confirmDel: false }),
+      ssMembers: ssMem.map((m, i) => ({ n: i + 1, label: label(m), varsText: m.vars.join(' · '), hasVars: m.vars.length > 0 })),
+      sheetOpen: s.screen !== 'workout', isEquip: s.screen === 'equip', isExercise: s.screen === 'exercise', isVariation: s.screen === 'variation',
+      sheetTitle: s.screen === 'exercise' ? (s.equip || '') : (TITLES[s.screen] || ''), stepLabel: STEPS[s.screen] || '',
+      canBack: s.screen === 'exercise' || s.screen === 'variation',
+      goBack: () => this.setState(s.screen === 'variation' ? { screen: q ? 'equip' : 'exercise', vars: [] } : { screen: 'equip' }),
+      openSheet: go({ screen: 'equip', query: '', target: 'log', favOpen: false }),
+      favOpen: s.favOpen, favClosed: !s.favOpen, favCount: String(s.favs.length),
+      toggleFav: () => this.setState({ favOpen: !this.state.favOpen }),
+      favorites: s.favs.map((f) => ({ label: label(f), varsText: f.vars.join(' · '), hasVars: f.vars.length > 0, pick: () => this.add(f) })), closeSheet: go({ screen: 'workout', vars: [] }),
+      selectAll: (e) => { try { e.target.select(); } catch (err) {} },
+      ssOpen: ssItem !== null,
+      ssLabel: ssItem ? 'SUPERSET ' + this.letterFor(ssItem) : '',
+      ssFirst: ssItem ? label(ssItem) : '', ssFirstVars: ssItem ? ssItem.vars.join(' · ') : '', ssFirstHasVars: !!ssItem && ssItem.vars.length > 0,
+      ssDraft: s.ssDraft.map((d, i) => ({ n: i + 1 + ssMem.length, label: label(d), varsText: d.vars.join(' · '), hasVars: d.vars.length > 0,
+        remove: () => this.setState({ ssDraft: s.ssDraft.filter((x, j) => j !== i) }) })),
+      ssHas: s.ssDraft.length > 0, ssEmpty: s.ssDraft.length === 0,
+      ssAdd: go({ screen: 'equip', query: '', target: 'superset', favOpen: false }),
+      cancelSuperset: go({ ssFor: null, ssDraft: [] }),
+      saveSuperset: () => this.saveSuperset(),
+      addBtnLabel: s.target === 'superset' ? 'Add to superset' : 'Add to workout',
+      query: s.query, onSearch: (e) => this.setState({ query: e.target.value }),
+      hasQuery: !!q, noQuery: !q, results: results, noResults: !!q && results.length === 0,
+      recents: s.recents.map((r) => ({ label: label(r), varsText: r.vars.join(' · '), hasVars: r.vars.length > 0, pick: () => this.add(r) })),
+      equipList: Object.keys(s.lib).map((eq) => ({ name: eq, count: s.lib[eq].length + ' exercises', pick: go({ screen: 'exercise', equip: eq }) })),
+      exerciseList: s.equip ? s.lib[s.equip].map((b) => ({ name: b.name,
+        sub: b.muscle + (b.vars.length ? ' · ' + b.vars.length + ' variation' + (b.vars.length > 1 ? 's' : '') : ''),
+        pick: go({ screen: 'variation', base: b.name, vars: [] }) })) : [],
+      hasExVars: curVars.length > 0, noExVars: curVars.length === 0,
+      varChips: curVars.map((v) => {
+        const on = s.vars.indexOf(v) >= 0;
+        return { label: v, on: on, off: !on, toggle: () => this.setState({ vars: on ? s.vars.filter((x) => x !== v) : s.vars.concat([v]) }) };
+      }),
+      previewName: (s.vars.length ? s.vars.join(' ') + ' ' : '') + (s.equip || '') + ' ' + (s.base || ''),
+      confirmAdd: () => this.add({ equip: s.equip, base: s.base, vars: s.vars })
+    };
+  }
+}
+
+App.prototype.render = function () {
+  const v = this.renderVals();
+  return html`
+<div style="width:100%;max-width:520px;margin:0 auto;height:100vh;height:100dvh;position:relative;overflow:hidden;background:#111315;color:#F2F4F5;font-family:Inter,system-ui,sans-serif">
+  ${v.isLibrary ? html`
+    <div style="height:84px;padding:16px 16px 12px;display:flex;align-items:flex-end;justify-content:space-between;border-bottom:1px solid #22262B">
+      <div style="display:flex;flex-direction:column;gap:4px">
+        <span style="font-size:12px;color:#9AA3AB;font-weight:600;letter-spacing:.06em;text-transform:uppercase">${v.libCount}</span>
+        <h1 style="margin:0;font-size:26px;font-weight:700">Library</h1>
+      </div>
+      <button onClick=${v.openNew} style="min-height:44px;padding:0 16px;border-radius:12px;background:#F2621F;color:#111315;font-size:15px;font-weight:700">+ New</button>
+    </div>
+  ` : null}
+  ${v.isHistory ? html`
+    <div style="height:84px;padding:16px 16px 12px;display:flex;flex-direction:column;justify-content:flex-end;gap:4px;border-bottom:1px solid #22262B">
+      <span style="font-size:12px;color:#9AA3AB;font-weight:600;letter-spacing:.06em;text-transform:uppercase">${v.historyCount}</span>
+      <h1 style="margin:0;font-size:26px;font-weight:700">History</h1>
+    </div>
+  ` : null}
+  ${v.isLog ? html`
+  <div style="height:84px;padding:16px 16px 12px;display:flex;align-items:flex-end;justify-content:space-between;border-bottom:1px solid #22262B">
+    <div style="display:flex;flex-direction:column;gap:4px">
+      <span style="font-size:12px;color:#9AA3AB;font-weight:600;letter-spacing:.06em;text-transform:uppercase">${v.logStatus}</span>
+      <h1 style="margin:0;font-size:26px;font-weight:700">Today's Workout</h1>
+    </div>
+    <button onClick=${v.finish} style="min-height:44px;padding:0 16px;border-radius:12px;background:#2A2E34;font-size:15px;font-weight:600">Finish</button>
+  </div>
+
+  <div style="position:absolute;top:84px;bottom:calc(168px + var(--sab));left:0;right:0;overflow-y:auto;padding:16px 16px 96px;display:flex;flex-direction:column;gap:14px">
+    ${v.isEmpty ? html`
+      <div style="margin-top:120px;text-align:center;display:flex;flex-direction:column;gap:8px;align-items:center">
+        <div style="font-size:18px;font-weight:600">No exercises yet</div>
+        <div style="font-size:15px;color:#9AA3AB;max-width:260px;line-height:1.4">Tap Add Exercise below. Your favorites are one tap away.</div>
+      </div>
+    ` : null}
+    ${(v.blocks || []).map((it) => html`
+      ${it.isSingle ? html`
+      <div style="background:#1C1F23;border:1px solid #2C3137;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:12px">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+          <div style="display:flex;flex-direction:column;gap:6px;min-width:0">
+            <div style="font-size:18px;font-weight:700">${it.title}</div>
+            ${it.hasVars ? html`
+              <div style="font-size:13px;color:#F2621F;font-weight:500">${it.varsText}</div>
+            ` : null}
+            <div style="font-size:13px;color:#9AA3AB">${it.lastText}</div>
+          </div>
+          <button aria-label="Remove exercise" onClick=${it.remove} style="width:44px;height:44px;flex:none;border-radius:12px;color:#9AA3AB;display:flex;align-items:center;justify-content:center">
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+          </button>
+        </div>
+        ${(it.sets || []).map((s) => html`
+          <div style="display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:1px solid #2A2E34">
+            <div style="display:flex;align-items:center;gap:6px">
+              <span style="font-size:14px;font-weight:600;color:#9AA3AB;width:48px">Set ${s.n}</span>
+              ${s.fail ? html`<button class="tagOn" onClick=${s.toggleFail}>To failure</button>` : null}
+              ${s.noFail ? html`<button class="tag" onClick=${s.toggleFail}>To failure</button>` : null}
+              ${s.tempo ? html`<button class="tagOn" onClick=${s.toggleTempo}>Tempo</button>` : null}
+              ${s.noTempo ? html`<button class="tag" onClick=${s.toggleTempo}>Tempo</button>` : null}
+              <div style="flex:1"></div>
+              ${s.isPR ? html`<span style="flex:none;font-size:11px;font-weight:800;letter-spacing:.05em;color:#111315;background:#FFD23F;border-radius:6px;padding:4px 6px">PR</span>` : null}
+              ${s.done ? html`
+                <button aria-label="Set done" onClick=${s.toggleDone} style="width:48px;height:44px;border-radius:12px;background:#F2621F;color:#111315;display:flex;align-items:center;justify-content:center">
+                  <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"></path></svg>
+                </button>
+              ` : null}
+              ${s.notDone ? html`
+                <button aria-label="Mark set done" onClick=${s.toggleDone} style="width:48px;height:44px;border-radius:12px;border:2px solid #3A4048;color:#6B747D;display:flex;align-items:center;justify-content:center">
+                  <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"></path></svg>
+                </button>
+              ` : null}
+            </div>
+            <div style="display:flex;gap:10px">
+              <div style="flex:1;display:flex;align-items:center;gap:4px;background:#15181B;border-radius:12px;padding:4px">
+                <button class="step" aria-label="Less weight" onClick=${s.wDown}>−</button>
+                <label style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center">
+                  <input class="num" type="text" inputMode="decimal" aria-label="Weight in pounds" value=${s.wVal} onInput=${s.onW} onFocus=${v.selectAll} placeholder="0" />
+                  <span style="font-size:11px;color:#9AA3AB;font-weight:500">lb</span>
+                </label>
+                <button class="step" aria-label="More weight" onClick=${s.wUp}>+</button>
+              </div>
+              <div style="flex:1;display:flex;align-items:center;gap:4px;background:#15181B;border-radius:12px;padding:4px">
+                <button class="step" aria-label="Fewer reps" onClick=${s.rDown}>−</button>
+                <label style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center">
+                  <input class="num" type="text" inputMode="numeric" aria-label="Reps" value=${s.rVal} onInput=${s.onR} onFocus=${v.selectAll} placeholder="0" />
+                  <span style="font-size:11px;color:#9AA3AB;font-weight:500">reps</span>
+                </label>
+                <button class="step" aria-label="More reps" onClick=${s.rUp}>+</button>
+              </div>
+            </div>
+          </div>
+        `)}
+        <div style="display:flex;gap:8px">
+          <button class="chip" style="flex:1" onClick=${it.addSet}>+ Set</button>
+          <button class="chip" style="flex:1" onClick=${it.startSuperset}>+ Superset</button>
+        </div>
+      </div>
+      ` : null}
+      ${it.isGroup ? html`
+        <div style="border:2px solid #F2621F;border-radius:18px;background:#1D1714;overflow:hidden;display:flex;flex-direction:column">
+          <div style="padding:12px 12px 12px 14px;display:flex;align-items:center;gap:12px;background:#2A1A10">
+            <span style="width:40px;height:40px;flex:none;border-radius:10px;background:#F2621F;color:#111315;font-size:19px;font-weight:800;display:flex;align-items:center;justify-content:center">${it.letter}</span>
+            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">
+              <span style="font-size:17px;font-weight:700">Superset ${it.letter}</span>
+              <span style="font-size:13px;color:#D9C4B8">${it.summary}</span>
+            </div>
+            <button class="tag" onClick=${it.ungroup}>Ungroup</button>
+          </div>
+          <div style="padding:6px 6px 6px 14px;display:flex;flex-direction:column;border-bottom:1px solid #3A2A22">
+            ${(it.members || []).map((m) => html`
+              <div style="display:flex;align-items:center;gap:10px;min-height:48px">
+                <span style="font-size:14px;font-weight:800;color:#F2621F;width:26px">${m.code}</span>
+                <div style="flex:1;min-width:0;display:flex;flex-direction:column">
+                  <span style="font-size:15px;font-weight:600">${m.title}</span>
+                  ${m.hasVars ? html`<span style="font-size:12px;color:#F2621F">${m.varsText}</span>` : null}
+                  <span style="font-size:12px;color:#9AA3AB">${m.lastText}</span>
+                </div>
+                <button aria-label="Remove from superset" onClick=${m.remove} style="width:44px;height:44px;flex:none;display:flex;align-items:center;justify-content:center;color:#9AA3AB">
+                  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+                </button>
+              </div>
+            `)}
+          </div>
+          <div style="padding:12px 14px 14px;display:flex;flex-direction:column;gap:12px">
+            ${(it.rounds || []).map((r) => html`
+              ${r.collapsed ? html`
+                <button onClick=${r.expand} aria-label="Show round" style="min-height:48px;padding:0 12px;border-radius:12px;background:#2A1F18;display:flex;align-items:center;gap:10px;text-align:left">
+                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#F2621F" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"></path></svg>
+                  <span style="font-size:14px;font-weight:700;flex:none">Round ${r.n}</span>
+                  <span style="flex:1;min-width:0;font-size:13px;color:#D9C4B8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${r.summary}</span>
+                </button>
+              ` : null}
+              ${r.expanded ? html`
+                <div style="display:flex;flex-direction:column;gap:8px">
+                  <div style="display:flex;justify-content:space-between;align-items:center">
+                    <span style="font-size:12px;font-weight:700;color:#D9C4B8;letter-spacing:.08em">ROUND ${r.n}</span>
+                    <span style="font-size:12px;color:#9AA3AB">${r.progress}</span>
+                  </div>
+                  ${(r.rows || []).map((s) => html`
+                    <div style="display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:12px;background:#1C1F23">
+                      <div style="display:flex;align-items:center;gap:6px">
+                        <span style="width:32px;height:28px;flex:none;border-radius:8px;background:#2A160D;color:#F2621F;font-size:13px;font-weight:800;display:flex;align-items:center;justify-content:center">${s.code}</span>
+                        <span style="flex:1;min-width:0;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${s.name}</span>
+                        ${s.isPR ? html`<span style="flex:none;font-size:11px;font-weight:800;letter-spacing:.05em;color:#111315;background:#FFD23F;border-radius:6px;padding:4px 6px">PR</span>` : null}
+                        ${s.fail ? html`<button class="tagOn" style="padding:0 10px" onClick=${s.toggleFail}>Fail</button>` : null}
+                        ${s.noFail ? html`<button class="tag" style="padding:0 10px" onClick=${s.toggleFail}>Fail</button>` : null}
+                        ${s.tempo ? html`<button class="tagOn" style="padding:0 10px" onClick=${s.toggleTempo}>Tempo</button>` : null}
+                        ${s.noTempo ? html`<button class="tag" style="padding:0 10px" onClick=${s.toggleTempo}>Tempo</button>` : null}
+                        ${s.done ? html`
+                          <button aria-label="Set done" onClick=${s.toggleDone} style="width:44px;height:44px;flex:none;border-radius:12px;background:#F2621F;color:#111315;display:flex;align-items:center;justify-content:center">
+                            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"></path></svg>
+                          </button>
+                        ` : null}
+                        ${s.notDone ? html`
+                          <button aria-label="Mark set done" onClick=${s.toggleDone} style="width:44px;height:44px;flex:none;border-radius:12px;border:2px solid #3A4048;color:#6B747D;display:flex;align-items:center;justify-content:center">
+                            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"></path></svg>
+                          </button>
+                        ` : null}
+                      </div>
+                      <div style="display:flex;gap:10px">
+                        <div style="flex:1;display:flex;align-items:center;gap:4px;background:#15181B;border-radius:12px;padding:4px">
+                          <button class="step" aria-label="Less weight" onClick=${s.wDown}>−</button>
+                          <label style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center">
+                            <input class="num" type="text" inputMode="decimal" aria-label="Weight in pounds" value=${s.wVal} onInput=${s.onW} onFocus=${v.selectAll} placeholder="0" />
+                            <span style="font-size:11px;color:#9AA3AB;font-weight:500">lb</span>
+                          </label>
+                          <button class="step" aria-label="More weight" onClick=${s.wUp}>+</button>
+                        </div>
+                        <div style="flex:1;display:flex;align-items:center;gap:4px;background:#15181B;border-radius:12px;padding:4px">
+                          <button class="step" aria-label="Fewer reps" onClick=${s.rDown}>−</button>
+                          <label style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center">
+                            <input class="num" type="text" inputMode="numeric" aria-label="Reps" value=${s.rVal} onInput=${s.onR} onFocus=${v.selectAll} placeholder="0" />
+                            <span style="font-size:11px;color:#9AA3AB;font-weight:500">reps</span>
+                          </label>
+                          <button class="step" aria-label="More reps" onClick=${s.rUp}>+</button>
+                        </div>
+                      </div>
+                    </div>
+                  `)}
+                </div>
+              ` : null}
+            `)}
+            <div style="display:flex;gap:8px">
+              <button class="chip" style="flex:1" onClick=${it.addRound}>+ Round</button>
+              <button class="chip" style="flex:1" onClick=${it.addExercise}>+ Exercise</button>
+            </div>
+          </div>
+        </div>
+      ` : null}
+    `)}
+  </div>
+
+  ${v.restRunning ? html`
+    <div role="timer" aria-label="Rest timer" style="position:absolute;left:12px;right:12px;bottom:calc(178px + var(--sab));height:68px;border-radius:16px;background:#1C1F23;border:1px solid #F2621F;box-shadow:0 10px 30px rgba(0,0,0,.55);overflow:hidden;display:flex;align-items:center;gap:8px;padding:0 8px 0 14px">
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column">
+        <span style="font-size:11px;font-weight:700;letter-spacing:.08em;color:#F2621F">REST</span>
+        <span style="font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1">${v.restText}</span>
+      </div>
+      <button onClick=${v.restCycle} style="min-height:44px;padding:0 6px;font-size:11px;color:#9AA3AB;font-weight:600">${v.restDefaultText}</button>
+      <button aria-label="Subtract 15 seconds" onClick=${v.restMinus} style="width:48px;height:44px;border-radius:10px;background:#2A2E34;font-size:14px;font-weight:700">−15</button>
+      <button aria-label="Add 15 seconds" onClick=${v.restPlus} style="width:48px;height:44px;border-radius:10px;background:#2A2E34;font-size:14px;font-weight:700">+15</button>
+      <button onClick=${v.restSkip} style="min-height:44px;padding:0 8px;font-size:14px;font-weight:700;color:#F2621F">Skip</button>
+      <div style="position:absolute;left:0;bottom:0;height:4px;background:#F2621F;width:${v.restPct}%"></div>
+    </div>
+  ` : null}
+  ${v.restDone ? html`
+    <button onClick=${v.restSkip} role="status" style="position:absolute;left:12px;right:12px;bottom:calc(178px + var(--sab));height:68px;border-radius:16px;background:#F2621F;color:#111315;box-shadow:0 10px 30px rgba(0,0,0,.55);font-size:18px;font-weight:800">Rest done · next set</button>
+  ` : null}
+  <div style="position:absolute;left:0;right:0;bottom:calc(72px + var(--sab));height:96px;padding:16px;background:#111315;border-top:1px solid #22262B">
+    <button onClick=${v.openSheet} style="width:100%;height:60px;border-radius:16px;background:#F2621F;color:#111315;font-size:17px;font-weight:700">+ Add Exercise</button>
+  </div>
+  ` : null}
+
+  ${v.isLibrary ? html`
+    <div style="position:absolute;top:84px;bottom:calc(128px + var(--sab));left:0;right:0;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px">
+      <label for="lib-search" style="position:absolute;left:-9999px">Search library</label>
+      <input id="lib-search" value=${v.libQuery} onInput=${v.onLibSearch} placeholder="Search library" style="width:100%;height:48px;flex:none;border-radius:12px;border:1px solid #3A4048;background:#1C1F23;padding:0 14px;font-size:16px;outline-color:#F2621F" />
+      <div style="display:flex;gap:8px;overflow-x:auto;flex:none;margin:0 -16px;padding:0 16px 4px">
+        ${(v.libFilters || []).map((lf) => html`
+          ${lf.on ? html`<button class="chipOn" style="flex:none" onClick=${lf.pick}>${lf.label}</button>` : null}
+          ${lf.off ? html`<button class="chip" style="flex:none" onClick=${lf.pick}>${lf.label}</button>` : null}
+        `)}
+      </div>
+      ${(v.libGroups || []).map((lg) => html`
+        <div style="display:flex;align-items:center;justify-content:space-between;min-height:44px;margin-top:4px">
+          <span style="font-size:12px;color:#9AA3AB;font-weight:600;letter-spacing:.06em;text-transform:uppercase">${lg.name} · ${lg.count}</span>
+          ${lg.canReorder ? html`
+            <button onClick=${lg.toggleReorder} style="min-height:44px;padding:0 4px 0 12px;color:#F2621F;font-size:15px;font-weight:700">${lg.reorderLabel}</button>
+          ` : null}
+        </div>
+        <div style="border-radius:14px;background:#2C3137;border:1px solid #2C3137;overflow:hidden;display:flex;flex-direction:column;gap:1px;flex:none">
+          ${(lg.rows || []).map((lr) => html`
+            ${lr.reordering ? html`
+              <div onPointerDown=${lr.dragStart} onPointerMove=${v.dragMove} onPointerUp=${v.dragEnd} onPointerCancel=${v.dragEnd} style="display:flex;align-items:center;min-height:60px;padding:4px 4px 4px 16px;background:${lr.bg};touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;position:relative;z-index:${lr.z};transform:translateY(${lr.dy}px);box-shadow:${lr.shadow}">
+                <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;pointer-events:none">
+                  <span style="font-size:16px;font-weight:500">${lr.name}</span>
+                  ${lr.hasVars ? html`<span style="font-size:13px;color:#F2621F">${lr.varsText}</span>` : null}
+                </div>
+                <button aria-label="Reorder ${lr.name}: drag, or use the up and down arrow keys" onKeyDown=${lr.key} style="width:44px;height:52px;flex:none;color:#C3C9CF;display:flex;align-items:center;justify-content:center;touch-action:none"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 8h14M5 12h14M5 16h14"></path></svg></button>
+              </div>
+            ` : null}
+            ${lr.notReordering ? html`
+              <div style="display:flex;align-items:center;min-height:60px;padding:4px;background:#1C1F23">
+                <button onClick=${lr.edit} aria-label="Edit ${lr.name}" style="flex:1;min-width:0;min-height:52px;padding:6px 8px 6px 12px;display:flex;flex-direction:column;gap:4px;text-align:left;border-radius:10px">
+                  <span style="font-size:16px;font-weight:500">${lr.name}</span>
+                  ${lr.hasVars ? html`<span style="font-size:13px;color:#F2621F">${lr.varsText}</span>` : null}
+                  <span style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+                    <span style="font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#E6E9EC;background:#2A2E34;border-radius:6px;padding:3px 7px">${lr.muscle}</span>
+                    <span style="font-size:12px;color:#9AA3AB">${lr.varCount}</span>
+                    ${lr.custom ? html`<span style="font-size:12px;color:#9AA3AB">· Custom</span>` : null}
+                  </span>
+                </button>
+                ${lr.notReordering ? html`
+                  ${lr.fav ? html`
+                    <button aria-label="Remove from favorites" onClick=${lr.toggle} style="width:44px;height:44px;flex:none;display:flex;align-items:center;justify-content:center">
+                      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="#F2621F" stroke="#F2621F" stroke-width="1.5" stroke-linejoin="round"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"></path></svg>
+                    </button>
+                  ` : null}
+                  ${lr.notFav ? html`
+                    <button aria-label="Add to favorites" onClick=${lr.toggle} style="width:44px;height:44px;flex:none;display:flex;align-items:center;justify-content:center">
+                      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#6B747D" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"></path></svg>
+                    </button>
+                  ` : null}
+                ` : null}
+              </div>
+            ` : null}
+          `)}
+        </div>
+      `)}
+      ${v.libEmpty ? html`
+        <span style="font-size:15px;color:#9AA3AB;text-align:center;margin-top:24px">No exercises match. Tap + New to add one.</span>
+      ` : null}
+    </div>
+  ` : null}
+
+  ${v.isHistory ? html`
+    <div style="position:absolute;top:84px;bottom:calc(128px + var(--sab));left:0;right:0;overflow-y:auto;padding:12px 16px 16px;display:flex;flex-direction:column;gap:12px">
+      <div role="tablist" style="display:flex;gap:4px;padding:4px;border-radius:14px;background:#1C1F23;border:1px solid #2C3137;flex:none">
+        ${v.isWorkouts ? html`<button role="tab" aria-selected="true" style="flex:1;min-height:40px;border-radius:10px;background:#F2621F;color:#111315;font-size:15px;font-weight:700">Workouts</button>` : null}
+        ${v.notWorkouts ? html`<button role="tab" onClick=${v.showWorkouts} style="flex:1;min-height:40px;border-radius:10px;color:#C3C9CF;font-size:15px;font-weight:600">Workouts</button>` : null}
+        ${v.isProgress ? html`<button role="tab" aria-selected="true" style="flex:1;min-height:40px;border-radius:10px;background:#F2621F;color:#111315;font-size:15px;font-weight:700">Progress</button>` : null}
+        ${v.notProgress ? html`<button role="tab" onClick=${v.showProgress} style="flex:1;min-height:40px;border-radius:10px;color:#C3C9CF;font-size:15px;font-weight:600">Progress</button>` : null}
+      </div>
+      ${v.isWorkouts ? html`
+        ${v.histEmpty ? html`
+          <div style="text-align:center;padding:48px 12px;display:flex;flex-direction:column;gap:10px;align-items:center">
+            <span style="font-size:18px;font-weight:600">No workouts yet</span>
+            <span style="font-size:15px;color:#9AA3AB;line-height:1.4;max-width:280px">Finish a workout in Log and it shows up here.</span>
+            <button class="chip" style="margin-top:8px" onClick=${v.loadSample}>Load sample workouts to explore</button>
+          </div>
+        ` : null}
+        ${(v.history || []).map((h) => html`
+          <button onClick=${h.open} style="flex:none;width:100%;text-align:left;background:#1C1F23;border:1px solid #2C3137;border-radius:16px;padding:14px 16px;display:flex;flex-direction:column;gap:12px">
+            <span style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;width:100%">
+              <span style="display:flex;flex-direction:column;gap:2px">
+                <span style="font-size:13px;color:#9AA3AB;font-weight:500">${h.date}</span>
+                <span style="font-size:18px;font-weight:700">${h.title}</span>
+              </span>
+              <span style="display:flex;align-items:center;gap:4px;font-size:13px;color:#F2621F;font-weight:600;padding-top:2px">${h.meta}
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9AA3AB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"></path></svg>
+              </span>
+            </span>
+            <span style="display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:1px solid #2A2E34;width:100%">
+              ${(h.lines || []).map((hl) => html`
+                <span style="display:flex;align-items:baseline;gap:8px">
+                  ${hl.hasCode ? html`<span style="font-size:12px;font-weight:800;color:#F2621F;width:22px;flex:none">${hl.code}</span>` : null}
+                  <span style="flex:1;min-width:0;font-size:15px">${hl.name}</span>
+                  <span style="flex:none;font-size:14px;color:#9AA3AB">${hl.detail}</span>
+                </span>
+              `)}
+            </span>
+          </button>
+        `)}
+      ` : null}
+      ${v.isProgress ? html`
+        <div style="flex:none;display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:10px">
+          <div style="background:#1C1F23;border:1px solid #2C3137;border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:2px">
+            <span style="font-size:28px;font-weight:700">${v.weekWorkouts}</span>
+            <span style="font-size:13px;color:#9AA3AB">workouts · last 7 days</span>
+          </div>
+          <div style="background:#1C1F23;border:1px solid #2C3137;border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:2px">
+            <span style="font-size:28px;font-weight:700">${v.weekSets}</span>
+            <span style="font-size:13px;color:#9AA3AB">sets · last 7 days</span>
+          </div>
+        </div>
+        <div style="flex:none;background:#1C1F23;border:1px solid #2C3137;border-radius:16px;padding:14px 16px;display:flex;flex-direction:column;gap:12px">
+          <div style="display:flex;flex-direction:column;gap:2px">
+            <span style="font-size:17px;font-weight:700">Sets per muscle</span>
+            <span style="font-size:13px;color:#9AA3AB">Last 7 days, by primary muscle</span>
+          </div>
+          ${(v.muscleRows || []).map((mr) => html`
+            <div style="display:flex;flex-direction:column;gap:5px">
+              <div style="display:flex;justify-content:space-between;font-size:14px"><span style="font-weight:600">${mr.name}</span><span style="color:#C3C9CF">${mr.count}</span></div>
+              <div style="height:10px;border-radius:5px;background:#2A2E34;overflow:hidden"><div style="height:10px;border-radius:5px;width:${mr.pct}%;background:${mr.fill}"></div></div>
+            </div>
+          `)}
+          ${v.hasMuscleRows ? null : html`<span style="font-size:14px;color:#9AA3AB">No sets logged in the last 7 days yet.</span>`}
+          ${v.hasUntrained ? html`
+            <div style="font-size:13px;color:#9AA3AB;line-height:1.45;padding-top:8px;border-top:1px solid #2A2E34"><span style="color:#E6E9EC;font-weight:600">Not hit this week:</span> ${v.untrained}</div>
+          ` : null}
+          <span style="font-size:12px;color:#9AA3AB;line-height:1.4">A common guide is about 10–20 hard sets per muscle each week. Brighter bars have reached 10.</span>
+        </div>
+        <div style="flex:none;background:#1C1F23;border:1px solid #2C3137;border-radius:16px;padding:14px 16px;display:flex;flex-direction:column;gap:10px">
+          <div style="display:flex;flex-direction:column;gap:2px">
+            <span style="font-size:17px;font-weight:700">Personal records</span>
+            <span style="font-size:13px;color:#9AA3AB">Best set per exercise, by estimated 1-rep max</span>
+          </div>
+          ${(v.prList || []).map((p) => html`
+            <div style="display:flex;align-items:center;gap:10px;padding-top:10px;border-top:1px solid #2A2E34">
+              <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">
+                <span style="font-size:15px;font-weight:600">${p.name}</span>
+                ${p.hasVars ? html`<span style="font-size:12px;color:#F2621F">${p.varsText}</span>` : null}
+                <span style="font-size:12px;color:#9AA3AB">${p.est} · ${p.when}</span>
+              </div>
+              <span style="flex:none;font-size:15px;font-weight:700">${p.set}</span>
+            </div>
+          `)}
+          ${v.hasPRs ? null : html`<span style="font-size:14px;color:#9AA3AB">Log a few weighted sets and your bests show up here.</span>`}
+        </div>
+        <div style="flex:none;background:#1C1F23;border:1px solid #2C3137;border-radius:16px;padding:14px 16px;display:flex;flex-direction:column;gap:12px">
+          <div style="display:flex;flex-direction:column;gap:4px">
+            <span style="font-size:17px;font-weight:700">Your data</span>
+            <span style="font-size:13px;color:#9AA3AB;line-height:1.45">Saved on this phone and works offline. Export a backup now and then: clearing browser data or switching phones would erase it.</span>
+          </div>
+          ${v.importPending ? html`
+            <div role="alertdialog" style="display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:12px;background:#241618;border:1px solid #5A2A2A">
+              <span style="font-size:15px;font-weight:600;line-height:1.4">Replace everything on this phone with the backup from ${v.importWhen}? It has ${v.importCount}.</span>
+              <div style="display:flex;gap:8px">
+                <button class="chip" style="flex:1" onClick=${v.cancelImport}>Cancel</button>
+                <button onClick=${v.confirmImport} style="flex:1;min-height:44px;border-radius:22px;background:#D93B3B;color:#fff;font-size:15px;font-weight:700">Replace</button>
+              </div>
+            </div>
+          ` : html`
+            <div style="display:flex;gap:8px">
+              <button class="chip" style="flex:1" onClick=${v.exportData}>Export backup</button>
+              <label class="chip" style="flex:1;position:relative;display:flex;align-items:center;justify-content:center;cursor:pointer;overflow:hidden">Import backup<input type="file" accept="application/json,.json" onChange=${v.pickImport} style="position:absolute;inset:0;opacity:0;cursor:pointer" /></label>
+            </div>
+          `}
+          ${v.importError ? html`<span style="font-size:13px;color:#FF8A80">${v.importError}</span>` : null}
+          ${v.hasSample ? html`<button class="chip" onClick=${v.removeSample}>Remove sample workouts</button>` : null}
+          <span style="font-size:12px;color:#9AA3AB">${v.storageNote}</span>
+        </div>
+      ` : null}
+    </div>
+  ` : null}
+
+  ${v.notLog ? html`
+    <button onClick=${v.goLog} style="position:absolute;left:12px;right:12px;bottom:calc(80px + var(--sab));height:44px;border-radius:12px;background:#2A1A10;border:1px solid #F2621F;display:flex;align-items:center;gap:10px;padding:0 14px;text-align:left">
+      <span style="width:8px;height:8px;border-radius:4px;background:#F2621F;flex:none"></span>
+      <span style="flex:1;font-size:14px;font-weight:600">${v.bannerText}</span>
+      <span style="font-size:14px;font-weight:700;color:#F2621F">${v.bannerCta}</span>
+    </button>
+  ` : null}
+
+  <nav aria-label="Sections" style="position:absolute;left:0;right:0;bottom:0;height:calc(72px + var(--sab));padding-bottom:var(--sab);background:#16191C;border-top:1px solid #22262B;display:grid;grid-template-columns:repeat(3, minmax(0, 1fr))">
+    <button onClick=${v.goLibrary} style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:${v.libTabColor};font-size:12px;font-weight:600">
+      <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4v16H5zM10 4h4v16h-4zM15.5 4.5l3.8-1 3.2 15.5-3.8 1z"></path></svg>
+      Library
+    </button>
+    <button onClick=${v.goLog} style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:${v.logTabColor};font-size:12px;font-weight:600">
+      <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6.5 7v10M3.5 9.5v5M17.5 7v10M20.5 9.5v5M6.5 12h11"></path></svg>
+      Log
+    </button>
+    <button onClick=${v.goHistory} style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:${v.histTabColor};font-size:12px;font-weight:600">
+      <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
+      History
+    </button>
+  </nav>
+
+  ${v.edOpen ? html`
+    <button aria-label="Close" onClick=${v.closeEd} style="position:absolute;inset:0;width:100%;background:rgba(0,0,0,.6)"></button>
+    <div role="dialog" aria-label=${v.edTitle} style="position:absolute;left:0;right:0;bottom:0;height:min(780px, calc(100dvh - 24px));background:#16191C;border-radius:22px 22px 0 0;border-top:1px solid #2C3137;display:flex;flex-direction:column">
+      <div style="height:64px;flex:none;padding:0 8px 0 18px;display:flex;align-items:center">
+        <span style="flex:1;font-size:19px;font-weight:700">${v.edTitle}</span>
+        <button aria-label="Close" onClick=${v.closeEd} style="width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:#9AA3AB">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+        </button>
+      </div>
+      <div style="flex:1;overflow-y:auto;padding:4px 16px 16px;display:flex;flex-direction:column;gap:10px">
+        <label for="ed-name" style="font-size:12px;color:#9AA3AB;font-weight:600;letter-spacing:.06em;text-transform:uppercase">Name</label>
+        <input id="ed-name" value=${v.edName} onInput=${v.onEdName} placeholder="e.g. Landmine Press" style="width:100%;height:48px;flex:none;border-radius:12px;border:1px solid #3A4048;background:#1C1F23;padding:0 14px;font-size:16px;outline-color:#F2621F" />
+        <span style="font-size:12px;color:#9AA3AB;font-weight:600;letter-spacing:.06em;text-transform:uppercase;margin-top:8px">Equipment</span>
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+          ${(v.edEquipChips || []).map((ne) => html`
+            ${ne.on ? html`<button class="chipOn" onClick=${ne.pick}>${ne.label}</button>` : null}
+            ${ne.off ? html`<button class="chip" onClick=${ne.pick}>${ne.label}</button>` : null}
+          `)}
+        </div>
+        <span style="font-size:12px;color:#9AA3AB;font-weight:600;letter-spacing:.06em;text-transform:uppercase;margin-top:8px">Primary muscle</span>
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+          ${(v.edMuscleChips || []).map((mc) => html`
+            ${mc.on ? html`<button class="chipOn" onClick=${mc.pick}>${mc.label}</button>` : null}
+            ${mc.off ? html`<button class="chip" onClick=${mc.pick}>${mc.label}</button>` : null}
+          `)}
+        </div>
+        <span style="font-size:12px;color:#9AA3AB;font-weight:600;letter-spacing:.06em;text-transform:uppercase;margin-top:8px">Variations</span>
+        ${v.edNoVars ? html`
+          <span style="font-size:14px;color:#9AA3AB">None yet. Add ones you actually use, like Close grip or Paused.</span>
+        ` : null}
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+          ${(v.edVars || []).map((ev) => html`
+            <button onClick=${ev.remove} aria-label="Remove variation ${ev.label}" style="min-height:44px;padding:0 10px 0 14px;border-radius:22px;background:#2A160D;border:1px solid #F2621F;color:#F2F4F5;font-size:15px;font-weight:500;display:flex;align-items:center;gap:6px">
+              ${ev.label}
+              <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#F2621F" stroke-width="2.5" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+            </button>
+          `)}
+        </div>
+        <div style="display:flex;gap:8px">
+          <label for="ed-var" style="position:absolute;left:-9999px">New variation</label>
+          <input id="ed-var" value=${v.edNewVar} onInput=${v.onEdNewVar} onKeyDown=${v.onEdVarKey} placeholder="Add a variation" style="flex:1;min-width:0;height:48px;border-radius:12px;border:1px solid #3A4048;background:#1C1F23;padding:0 14px;font-size:16px;outline-color:#F2621F" />
+          <button onClick=${v.addEdVar} style="min-height:48px;padding:0 18px;border-radius:12px;background:#2A2E34;font-size:15px;font-weight:600">Add</button>
+        </div>
+      </div>
+      ${v.edConfirmDel ? html`
+        <div role="alertdialog" aria-label="Confirm delete" style="flex:none;padding:14px 16px calc(14px + var(--sab));border-top:1px solid #5A2A2A;background:#241618;display:flex;flex-direction:column;gap:12px">
+          <div style="display:flex;flex-direction:column;gap:4px">
+            <span style="font-size:17px;font-weight:700">Delete ${v.edDelName}?</span>
+            <span style="font-size:14px;color:#D2B8B8;line-height:1.4">It will be removed from your library and favorites. Past workouts stay in History. This can't be undone.</span>
+          </div>
+          <div style="display:flex;gap:10px">
+            <button class="chip" style="flex:1;min-height:56px;border-radius:16px" onClick=${v.cancelDel}>Cancel</button>
+            <button onClick=${v.deleteEd} style="flex:1;min-height:56px;border-radius:16px;background:#D93B3B;color:#FFFFFF;font-size:16px;font-weight:700">Delete</button>
+          </div>
+        </div>
+      ` : null}
+      ${v.edNoConfirmDel ? html`
+      <div style="flex:none;padding:12px 16px calc(14px + var(--sab));border-top:1px solid #22262B;display:flex;gap:10px">
+        ${v.edIsExisting ? html`
+          <button onClick=${v.askDel} style="flex:1;min-height:56px;border-radius:16px;border:1px solid #5A2A2A;color:#FF8A80;font-size:16px;font-weight:600">Delete</button>
+        ` : null}
+        ${v.edCanSave ? html`
+          <button onClick=${v.saveEd} style="flex:2;min-height:56px;border-radius:16px;background:#F2621F;color:#111315;font-size:17px;font-weight:700">Save</button>
+        ` : null}
+        ${v.edCantSave ? html`
+          <button disabled=${true} style="flex:2;min-height:56px;border-radius:16px;background:#2A2E34;color:#8A939B;font-size:17px;font-weight:700;cursor:not-allowed">Save</button>
+        ` : null}
+      </div>
+      ` : null}
+    </div>
+  ` : null}
+
+  ${v.hdOpen ? html`
+    <button aria-label="Close" onClick=${v.closeHd} style="position:absolute;inset:0;width:100%;background:rgba(0,0,0,.6)"></button>
+    <div role="dialog" aria-label="Workout details" style="position:absolute;left:0;right:0;bottom:0;height:min(790px, calc(100dvh - 24px));background:#16191C;border-radius:22px 22px 0 0;border-top:1px solid #2C3137;display:flex;flex-direction:column">
+      <div style="flex:none;padding:14px 8px 12px 18px;display:flex;align-items:flex-start;border-bottom:1px solid #22262B">
+        <div style="flex:1;display:flex;flex-direction:column;gap:2px">
+          <span style="font-size:13px;color:#9AA3AB;font-weight:500">${v.hdDate}</span>
+          <span style="font-size:22px;font-weight:700">${v.hdTitle}</span>
+          <span style="font-size:13px;color:#F2621F;font-weight:600">${v.hdMeta}</span>
+        </div>
+        <button aria-label="Close" onClick=${v.closeHd} style="width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:#9AA3AB">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+        </button>
+      </div>
+      <div style="flex:1;overflow-y:auto;padding:14px 16px 16px;display:flex;flex-direction:column;gap:12px">
+        ${(v.hdExercises || []).map((x) => html`
+          <div style="flex:none;background:#1C1F23;border:1px solid #2C3137;border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:8px">
+            <div style="display:flex;align-items:flex-start;gap:8px">
+              ${x.hasCode ? html`<span style="font-size:13px;font-weight:800;color:#F2621F;width:24px;flex:none;padding-top:1px">${x.code}</span>` : null}
+              <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">
+                <span style="font-size:16px;font-weight:700">${x.name}</span>
+                ${x.hasVars ? html`<span style="font-size:13px;color:#F2621F">${x.varsText}</span>` : null}
+              </div>
+              <span style="font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#E6E9EC;background:#2A2E34;border-radius:6px;padding:3px 7px">${x.muscle}</span>
+            </div>
+            ${(x.sets || []).map((st) => html`
+              <div style="display:flex;align-items:center;gap:10px;min-height:28px;font-size:15px">
+                <span style="width:20px;color:#9AA3AB;font-weight:600">${st.n}</span>
+                <span style="flex:1;font-variant-numeric:tabular-nums">${st.text}</span>
+                ${st.fail ? html`<span style="font-size:11px;font-weight:700;color:#111315;background:#6CB8FF;border-radius:6px;padding:3px 7px">FAILURE</span>` : null}
+                ${st.tempo ? html`<span style="font-size:11px;font-weight:700;color:#111315;background:#6CB8FF;border-radius:6px;padding:3px 7px">TEMPO</span>` : null}
+              </div>
+            `)}
+          </div>
+        `)}
+      </div>
+      <div style="flex:none;padding:12px 16px calc(14px + var(--sab));border-top:1px solid #22262B;display:flex;flex-direction:column;gap:10px">
+        ${v.hdConfirm ? html`
+          <span style="font-size:14px;color:#E6E9EC;text-align:center">You have a workout in progress. Replace it?</span>
+          <div style="display:flex;gap:10px">
+            <button class="chip" style="flex:1;min-height:56px;border-radius:16px" onClick=${v.hdCancelConfirm}>Keep current</button>
+            <button onClick=${v.hdRepeat} style="flex:1;min-height:56px;border-radius:16px;background:#F2621F;color:#111315;font-size:16px;font-weight:700">Replace</button>
+          </div>
+        ` : null}
+        ${v.hdNoConfirm ? html`
+          <button onClick=${v.hdRepeat} style="width:100%;min-height:56px;border-radius:16px;background:#F2621F;color:#111315;font-size:17px;font-weight:700">Repeat this workout</button>
+        ` : null}
+      </div>
+    </div>
+  ` : null}
+
+  ${v.ssOpen ? html`
+    <div style="position:absolute;inset:0;background:rgba(0,0,0,.65)"></div>
+    <div role="dialog" aria-label="Build superset" style="position:absolute;left:12px;right:12px;top:max(24px, calc(100dvh - 800px));bottom:calc(20px + var(--sab));background:#16191C;border:1px solid #2C3137;border-radius:22px;display:flex;flex-direction:column">
+      <div style="height:68px;flex:none;padding:0 8px 0 18px;display:flex;align-items:center;border-bottom:1px solid #22262B">
+        <div style="flex:1;display:flex;flex-direction:column">
+          <span style="font-size:12px;color:#F2621F;font-weight:700;letter-spacing:.06em">${v.ssLabel}</span>
+          <span style="font-size:19px;font-weight:700">Build superset</span>
+        </div>
+        <button aria-label="Cancel superset" onClick=${v.cancelSuperset} style="width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:#9AA3AB">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+        </button>
+      </div>
+      <div style="flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:10px">
+        ${(v.ssMembers || []).map((mm) => html`
+          <div style="display:flex;align-items:center;gap:12px;padding:12px;border-radius:14px;background:#1C1F23;border:1px solid #2C3137">
+            <span style="width:32px;height:32px;flex:none;border-radius:16px;background:#2A160D;color:#F2621F;font-size:14px;font-weight:700;display:flex;align-items:center;justify-content:center">${mm.n}</span>
+            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">
+              <span style="font-size:16px;font-weight:600">${mm.label}</span>
+              ${mm.hasVars ? html`<span style="font-size:13px;color:#F2621F">${mm.varsText}</span>` : null}
+            </div>
+            <span style="font-size:12px;color:#9AA3AB;font-weight:600">In log</span>
+          </div>
+        `)}
+        ${(v.ssDraft || []).map((d) => html`
+          <div style="display:flex;align-items:center;gap:12px;padding:4px 4px 4px 12px;border-radius:14px;background:#1C1F23;border:1px solid #2C3137">
+            <span style="width:32px;height:32px;flex:none;border-radius:16px;background:#2A160D;color:#F2621F;font-size:14px;font-weight:700;display:flex;align-items:center;justify-content:center">${d.n}</span>
+            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">
+              <span style="font-size:16px;font-weight:600">${d.label}</span>
+              ${d.hasVars ? html`<span style="font-size:13px;color:#F2621F">${d.varsText}</span>` : null}
+            </div>
+            <button aria-label="Remove from superset" onClick=${d.remove} style="width:44px;height:44px;flex:none;display:flex;align-items:center;justify-content:center;color:#9AA3AB">
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+            </button>
+          </div>
+        `)}
+        <button onClick=${v.ssAdd} style="min-height:56px;border-radius:14px;border:2px dashed #3A4048;color:#F2621F;font-size:16px;font-weight:600">+ Add exercise</button>
+        <span style="font-size:14px;color:#9AA3AB;line-height:1.4">Done back to back, then rest. Nothing goes into your log until you save.</span>
+      </div>
+      <div style="flex:none;padding:12px 16px 16px;display:flex;gap:10px;border-top:1px solid #22262B">
+        <button class="chip" style="flex:1;min-height:56px;border-radius:16px" onClick=${v.cancelSuperset}>Cancel</button>
+        ${v.ssHas ? html`
+          <button onClick=${v.saveSuperset} style="flex:2;min-height:56px;border-radius:16px;background:#F2621F;color:#111315;font-size:17px;font-weight:700">Save superset</button>
+        ` : null}
+        ${v.ssEmpty ? html`
+          <button disabled=${true} style="flex:2;min-height:56px;border-radius:16px;background:#2A2E34;color:#8A939B;font-size:17px;font-weight:700;cursor:not-allowed">Save superset</button>
+        ` : null}
+      </div>
+    </div>
+  ` : null}
+
+  ${v.sheetOpen ? html`
+    <button aria-label="Close" onClick=${v.closeSheet} style="position:absolute;inset:0;width:100%;background:rgba(0,0,0,.6)"></button>
+    <div style="position:absolute;left:0;right:0;bottom:0;height:min(720px, calc(100dvh - 24px));background:#16191C;border-radius:22px 22px 0 0;border-top:1px solid #2C3137;display:flex;flex-direction:column">
+      <div style="height:64px;flex:none;padding:0 8px;display:flex;align-items:center;gap:4px">
+        ${v.canBack ? html`
+          <button aria-label="Back" onClick=${v.goBack} style="width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:#E6E9EC">
+            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"></path></svg>
+          </button>
+        ` : null}
+        <div style="flex:1;padding-left:8px;display:flex;flex-direction:column">
+          <span style="font-size:12px;color:#9AA3AB;font-weight:600">${v.stepLabel}</span>
+          <span style="font-size:18px;font-weight:700">${v.sheetTitle}</span>
+        </div>
+        <button aria-label="Close sheet" onClick=${v.closeSheet} style="width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:#9AA3AB">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+        </button>
+      </div>
+      <div style="flex:1;overflow-y:auto;padding:4px 16px 24px;display:flex;flex-direction:column;gap:14px">
+        ${v.isEquip ? html`
+          <label for="ex-search" style="position:absolute;left:-9999px">Search exercises</label>
+          <input id="ex-search" value=${v.query} onInput=${v.onSearch} placeholder="Search, or pick equipment below" style="width:100%;height:48px;border-radius:12px;border:1px solid #3A4048;background:#1C1F23;padding:0 14px;font-size:16px;outline-color:#F2621F" />
+          ${v.hasQuery ? html`
+            ${(v.results || []).map((r) => html`
+              <button class="listbtn" onClick=${r.pick}>${r.label}</button>
+            `)}
+            ${v.noResults ? html`
+              <span style="font-size:14px;color:#9AA3AB">No match. Try equipment instead.</span>
+            ` : null}
+          ` : null}
+          ${v.noQuery ? html`
+            <div style="border-radius:14px;background:#1C1F23;border:1px solid #2C3137;overflow:hidden">
+              <button onClick=${v.toggleFav} aria-expanded=${v.favOpen} style="width:100%;min-height:56px;padding:0 14px;display:flex;align-items:center;gap:12px;text-align:left">
+                <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="#F2621F" stroke="#F2621F" stroke-width="1.5" stroke-linejoin="round"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"></path></svg>
+                <span style="flex:1;font-size:16px;font-weight:600">Favorites</span>
+                <span style="font-size:13px;color:#9AA3AB">${v.favCount}</span>
+                ${v.favClosed ? html`
+                  <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#9AA3AB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+                ` : null}
+                ${v.favOpen ? html`
+                  <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#9AA3AB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"></path></svg>
+                ` : null}
+              </button>
+              ${v.favOpen ? html`
+                <div style="padding:0 8px 8px;display:flex;flex-direction:column;gap:6px">
+                  ${(v.favorites || []).map((f) => html`
+                    <button class="listbtn" style="background:#15181B" onClick=${f.pick}>
+                      <span>${f.label}</span>
+                      ${f.hasVars ? html`<span style="font-size:13px;color:#F2621F">${f.varsText}</span>` : null}
+                    </button>
+                  `)}
+                </div>
+              ` : null}
+            </div>
+            <span style="font-size:12px;color:#9AA3AB;font-weight:600;letter-spacing:.06em;text-transform:uppercase;margin-top:6px">Equipment</span>
+            <div style="display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:10px">
+              ${(v.equipList || []).map((e) => html`
+                <button class="tile" onClick=${e.pick}>
+                  <span style="font-size:16px;font-weight:600">${e.name}</span>
+                  <span style="font-size:13px;color:#9AA3AB">${e.count}</span>
+                </button>
+              `)}
+            </div>
+          ` : null}
+        ` : null}
+        ${v.isExercise ? html`
+          ${(v.exerciseList || []).map((x) => html`
+            <button class="listbtn" onClick=${x.pick}>
+              <span>${x.name}</span>
+              <span style="font-size:13px;color:#9AA3AB">${x.sub}</span>
+            </button>
+          `)}
+        ` : null}
+        ${v.isVariation ? html`
+          <div style="padding:16px;border-radius:14px;background:#1C1F23;border:1px solid #2C3137;display:flex;flex-direction:column;gap:4px">
+            <span style="font-size:12px;color:#9AA3AB;font-weight:600">Adding</span>
+            <span style="font-size:20px;font-weight:700">${v.previewName}</span>
+          </div>
+          <span style="font-size:12px;color:#9AA3AB;font-weight:600;letter-spacing:.06em;text-transform:uppercase">Variation · optional</span>
+          ${v.noExVars ? html`
+            <span style="font-size:14px;color:#9AA3AB;line-height:1.4">No variations saved for this exercise. Add them in Library by tapping the exercise.</span>
+          ` : null}
+          <div style="display:flex;flex-wrap:wrap;gap:8px">
+            ${(v.varChips || []).map((c) => html`
+              ${c.on ? html`<button class="chipOn" onClick=${c.toggle}>${c.label}</button>` : null}
+              ${c.off ? html`<button class="chip" onClick=${c.toggle}>${c.label}</button>` : null}
+            `)}
+          </div>
+          <span style="font-size:14px;color:#9AA3AB;line-height:1.4">Tempo, to-failure and supersets are set on the workout screen, per set.</span>
+        ` : null}
+      </div>
+      ${v.isVariation ? html`
+        <div style="padding:12px 16px calc(14px + var(--sab));flex:none;border-top:1px solid #22262B">
+          <button onClick=${v.confirmAdd} style="width:100%;height:56px;border-radius:16px;background:#F2621F;color:#111315;font-size:17px;font-weight:700">${v.addBtnLabel}</button>
+        </div>
+      ` : null}
+    </div>
+  ` : null}
+</div>
+`;
+};
+
+render(html`<${App} />`, document.getElementById('app'));
