@@ -22,3 +22,5 @@ input{font-family:inherit}
 .titleInput::placeholder{color:#F2F4F5;opacity:1}
 .titleInput:focus{border-bottom-color:#F2621F}
 .titleInput:focus::placeholder{color:#6B747D}
+/* Items in scrolling lists keep their full height instead of being squeezed. */
+[style*="overflow-y:auto"] > *{flex-shrink:0}

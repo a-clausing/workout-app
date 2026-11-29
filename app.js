@@ -249,8 +249,9 @@ class App extends Component {
     const last = this.findLast(ex);
     return { id: id, equip: ex.equip, base: ex.base, vars: ex.vars.slice(), group: group,
       lastText: last ? 'Last ' + rel(last.at) + ': ' + summary(last.sets, ex) : 'First time logging this',
-      sets: last ? last.sets.map((x) => ({ w: x.w, r: x.r, done: false, fail: false, tempo: false }))
-        : [{ w: START_W[ex.equip] || 0, r: 10, done: false, fail: false, tempo: false }] };
+      // When editing a past workout, new sets start ticked: they're sets you already did.
+      sets: last ? last.sets.map((x) => ({ w: x.w, r: x.r, done: !!this.state.editingId, fail: false, tempo: false }))
+        : [{ w: START_W[ex.equip] || 0, r: 10, done: !!this.state.editingId, fail: false, tempo: false }] };
   }
   muscleOf(e) {
     const arr = this.state.lib[e.equip] || [];
@@ -522,7 +523,7 @@ class App extends Component {
   ungroup(g) { this.setState({ items: this.state.items.map((x) => (x.group === g ? Object.assign({}, x, { group: null }) : x)) }); }
   addRound(g) {
     this.setState({ items: this.state.items.map((x) => (x.group === g
-      ? Object.assign({}, x, { sets: x.sets.concat([Object.assign({}, x.sets[x.sets.length - 1], { done: false })]) }) : x)) });
+      ? Object.assign({}, x, { sets: x.sets.concat([Object.assign({}, x.sets[x.sets.length - 1], { done: !!this.state.editingId })]) }) : x)) });
   }
   renderVals() {
     const s = this.state;
@@ -552,7 +553,7 @@ class App extends Component {
         bwLine: bwEx ? (curBW != null ? 'Body weight ' + curBW + ' lb · use − for assisted, + for added' : 'Log your body weight in History › Progress so assisted and added sets count right') : '',
         title: label(it), varsText: it.vars.join(' · '), hasVars: it.vars.length > 0, lastText: it.lastText || '',
         remove: () => this.removeItem(it.id),
-        addSet: () => this.upd(it.id, (x) => Object.assign({}, x, { sets: x.sets.concat([Object.assign({}, x.sets[x.sets.length - 1], { done: false })]) })),
+        addSet: () => this.upd(it.id, (x) => Object.assign({}, x, { sets: x.sets.concat([Object.assign({}, x.sets[x.sets.length - 1], { done: !!this.state.editingId })]) })),
         startSuperset: () => this.setState({ ssFor: it.id, ssDraft: [] }),
         sets: it.sets.map((st, i) => ({
           n: i + 1, wVal: String(st.w), rVal: String(st.r), wMode: bwEx ? 'text' : 'decimal',
@@ -896,7 +897,7 @@ App.prototype.render = function () {
     ` : null}
     ${(v.blocks || []).map((it) => html`
       ${it.isSingle ? html`
-      <div style="background:#1C1F23;border:1px solid #2C3137;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:12px">
+      <div style="flex:none;background:#1C1F23;border:1px solid #2C3137;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:12px">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
           <div style="display:flex;flex-direction:column;gap:6px;min-width:0">
             <div style="font-size:18px;font-weight:700">${it.title}</div>
@@ -961,7 +962,7 @@ App.prototype.render = function () {
       </div>
       ` : null}
       ${it.isGroup ? html`
-        <div style="border:2px solid #F2621F;border-radius:18px;background:#1D1714;overflow:hidden;display:flex;flex-direction:column">
+        <div style="flex:none;border:2px solid #F2621F;border-radius:18px;background:#1D1714;overflow:hidden;display:flex;flex-direction:column">
           <div style="padding:12px 12px 12px 14px;display:flex;align-items:center;gap:12px;background:#2A1A10">
             <span style="width:40px;height:40px;flex:none;border-radius:10px;background:#F2621F;color:#111315;font-size:19px;font-weight:800;display:flex;align-items:center;justify-content:center">${it.letter}</span>
             <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">
