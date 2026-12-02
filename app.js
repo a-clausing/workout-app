@@ -305,6 +305,50 @@ class App extends Component {
     if (!pick) pick = L.reduce((a, b) => (a.at < b.at ? a : b));
     return pick.w;
   }
+  // Geometry and labels for the exercise trend chart (an inline SVG, 320 × 168 units).
+  trendView(T, metric, pick) {
+    if (!T) return null;
+    const W = 320, H = 168, L = 40, R = 12, TOP = 12, B = 26;
+    const pts = Object.keys(T.days).sort().map((d) => T.days[d]);
+    const val = (p) => (metric === 'top' ? p.top : p.e1rm);
+    const vs = pts.map(val);
+    let lo = Math.min.apply(null, vs), hi = Math.max.apply(null, vs);
+    if (hi - lo < 10) { const mid = (hi + lo) / 2; lo = mid - 5; hi = mid + 5; }
+    const raw = (hi - lo) / 3, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((x) => x >= raw);
+    lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+    const t0 = pts[0].at, t1 = pts[pts.length - 1].at;
+    const x = (p) => (pts.length === 1 ? (L + W - R) / 2 : L + (p.at - t0) / (t1 - t0) * (W - L - R));
+    const y = (v) => TOP + (hi - v) / (hi - lo) * (H - TOP - B);
+    const ticks = [];
+    for (let v = lo; v <= hi + step / 2; v += step) ticks.push({ y: y(v).toFixed(1), ty: (y(v) + 4).toFixed(1), label: String(Math.round(v * 10) / 10) });
+    const sel = pick != null && pick < pts.length ? pick : pts.length - 1;
+    const dots = pts.map((p, i) => ({ cx: x(p).toFixed(1), cy: y(val(p)).toFixed(1), on: i === sel }));
+    const short = (at) => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const P = pts[sel], set = metric === 'top' ? P.tSet : P.eSet;
+    const first = vs[0], last = vs[vs.length - 1], diff = Math.round(last - first);
+    const unit = metric === 'top' ? 'heaviest load' : 'est. 1RM';
+    return {
+      W: W, H: H, L: L, R: R, ticks: ticks, dots: dots, xs: dots.map((d) => Number(d.cx)),
+      line: dots.map((d) => d.cx + ',' + d.cy).join(' '),
+      selX: dots[sel].cx, selTop: TOP, selBottom: H - B,
+      xFirst: short(t0), xLast: short(t1), xBase: H - 6, single: pts.length === 1,
+      headline: Math.round(last) + ' lb',
+      sub: pts.length === 1 ? 'Latest ' + unit + ' · 1 session'
+        : 'Latest ' + unit + ' · ' + (diff === 0 ? 'no change' : (diff > 0 ? '+' : '−') + Math.abs(diff) + ' lb') + ' since ' + short(t0) + ' · ' + pts.length + ' sessions',
+      selDate: fullDate(P.at), selValue: Math.round(val(P)) + ' lb', selSet: (wText(T.it, set.w) || '0 lb') + ' × ' + set.r,
+      isBW: isBW(T.it), isTop: metric === 'top', isE1rm: metric !== 'top',
+      aria: (metric === 'top' ? 'Heaviest load' : 'Estimated 1-rep max') + ' for ' + nameOf(T.it) + ' over ' + pts.length + ' session' + (pts.length === 1 ? '' : 's') + ', from ' + Math.round(first) + ' lb on ' + short(t0) + ' to ' + Math.round(last) + ' lb on ' + short(t1) + '.'
+    };
+  }
+  trendMove(e, tv) {
+    if (!tv || tv.xs.length < 2) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const ux = (e.clientX - r.left) / r.width * tv.W;
+    let best = 0;
+    tv.xs.forEach((x, i) => { if (Math.abs(x - ux) < Math.abs(tv.xs[best] - ux)) best = i; });
+    if (best !== this.state.trendPick) this.setState({ trendPick: best });
+  }
   loadOf(e, w, at) {
     w = Number(w) || 0;
     if (!isBW(e)) return w;
@@ -613,6 +657,22 @@ class App extends Component {
       if (best[k] === undefined || v > best[k]) best[k] = v;
       if (!prs[k] || v > prs[k].v || (v === prs[k].v && h.at < prs[k].at)) prs[k] = { v: v, w: st.w, r: st.r, at: h.at, it: it };
     })));
+    // Per-exercise trend: one point per day, the best set by the chosen measure.
+    const trend = {};
+    s.history.forEach((h) => h.items.forEach((it) => it.sets.forEach((st) => {
+      const ld = this.loadOf(it, st.w, h.at);
+      const v = ld == null ? 0 : e1rm(ld, st.r);
+      if (v <= 0) return;
+      const k = keyOf(it), d = dayKey(h.at);
+      const T = trend[k] || (trend[k] = { it: it, last: 0, days: {} });
+      if (h.at > T.last) T.last = h.at;
+      const P = T.days[d] || (T.days[d] = { at: h.at, e1rm: 0, top: -Infinity });
+      if (v > P.e1rm) { P.e1rm = v; P.eSet = { w: st.w, r: st.r }; }
+      if (ld > P.top || (ld === P.top && st.r > P.tSet.r)) { P.top = ld; P.tSet = { w: st.w, r: st.r }; }
+    })));
+    const trendKeys = Object.keys(trend).sort((a, b) => trend[b].last - trend[a].last);
+    const tKey = trend[s.trendKey] ? s.trendKey : trendKeys[0];
+    const tv = this.trendView(tKey ? trend[tKey] : null, s.trendMetric === 'top' ? 'top' : 'e1rm', s.trendPick);
     const workoutAt = s.logDate && s.logDate !== dayKey(now) ? fromDayKey(s.logDate) : now;
     const curBW = this.bwAt(workoutAt);
     const items = s.items.map((it) => {
@@ -797,6 +857,11 @@ class App extends Component {
       muscleRows: muscleRows, hasMuscleRows: muscleRows.length > 0, untrained: untrained.join(', '), hasUntrained: untrained.length > 0,
       weekSets: String(weekSets), weekWorkouts: String(weekHist.length),
       prList: prList, hasPRs: prList.length > 0,
+      hasTrend: trendKeys.length > 0, trendKey: tKey || '', trend: tv,
+      trendOptions: trendKeys.map((k) => ({ key: k, label: nameOf(trend[k].it) + (trend[k].it.vars.length ? ' · ' + trend[k].it.vars.join(', ') : '') })),
+      pickTrend: (e) => this.setState({ trendKey: e.target.value, trendPick: null }),
+      trendE1rm: go({ trendMetric: 'e1rm', trendPick: null }), trendTop: go({ trendMetric: 'top', trendPick: null }),
+      trendMove: (e) => this.trendMove(e, tv),
       hdOpen: !!hd, hdDate: hd ? fullDate(hd.at) : '', hdTitle: hd ? hd.title : '', hdMeta: hd ? hdMeta : '',
       hdExercises: hdExercises, closeHd: go({ histOpen: null, histConfirm: false }),
       hdConfirm: !!hd && s.histConfirm, hdNoConfirm: !(hd && s.histConfirm),
@@ -1318,6 +1383,46 @@ App.prototype.render = function () {
           ` : null}
           <span style="font-size:12px;color:#9AA3AB;line-height:1.4">A common guide is about 10–20 hard sets per muscle each week. Brighter bars have reached 10.</span>
         </div>
+        ${v.hasTrend ? html`
+          <div style="flex:none;background:#1C1F23;border:1px solid #2C3137;border-radius:16px;padding:14px 16px;display:flex;flex-direction:column;gap:12px">
+            <div style="display:flex;flex-direction:column;gap:2px">
+              <span style="font-size:17px;font-weight:700">Exercise trend</span>
+              <span style="font-size:13px;color:#9AA3AB">Best set each session</span>
+            </div>
+            <label for="trend-ex" style="position:absolute;left:-9999px">Exercise</label>
+            <select id="trend-ex" value=${v.trendKey} onChange=${v.pickTrend} class="pick">
+              ${v.trendOptions.map((o) => html`<option value=${o.key}>${o.label}</option>`)}
+            </select>
+            <div role="tablist" aria-label="Measure" style="display:flex;gap:8px">
+              <button role="tab" aria-selected=${v.trend.isE1rm} class=${v.trend.isE1rm ? 'chipOn' : 'chip'} style="flex:1" onClick=${v.trendE1rm}>Est. 1RM</button>
+              <button role="tab" aria-selected=${v.trend.isTop} class=${v.trend.isTop ? 'chipOn' : 'chip'} style="flex:1" onClick=${v.trendTop}>Heaviest load</button>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:2px">
+              <span style="font-size:28px;font-weight:700;font-variant-numeric:tabular-nums">${v.trend.headline}</span>
+              <span style="font-size:13px;color:#9AA3AB">${v.trend.sub}</span>
+            </div>
+            <svg role="img" aria-label=${v.trend.aria} viewBox=${'0 0 ' + v.trend.W + ' ' + v.trend.H} onPointerDown=${v.trendMove} onPointerMove=${v.trendMove} style="width:100%;height:auto;display:block;touch-action:pan-y">
+              ${v.trend.ticks.map((t) => html`
+                <line x1=${v.trend.L} x2=${v.trend.W - v.trend.R} y1=${t.y} y2=${t.y} stroke="#2A2E34" stroke-width="1"></line>
+                <text x=${v.trend.L - 6} y=${t.ty} text-anchor="end" fill="#9AA3AB" font-size="11">${t.label}</text>
+              `)}
+              <line x1=${v.trend.selX} x2=${v.trend.selX} y1=${v.trend.selTop} y2=${v.trend.selBottom} stroke="#4A5058" stroke-width="1" stroke-dasharray="3 3"></line>
+              ${v.trend.single ? null : html`<polyline points=${v.trend.line} fill="none" stroke="#F2621F" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></polyline>`}
+              ${v.trend.dots.map((d) => html`<circle cx=${d.cx} cy=${d.cy} r=${d.on ? 5.5 : 3.5} fill=${d.on ? '#F2621F' : '#1C1F23'} stroke="#F2621F" stroke-width="2"></circle>`)}
+              <text x=${v.trend.single ? v.trend.selX : v.trend.L} y=${v.trend.xBase} text-anchor=${v.trend.single ? 'middle' : 'start'} fill="#9AA3AB" font-size="11">${v.trend.xFirst}</text>
+              ${v.trend.single ? null : html`<text x=${v.trend.W - v.trend.R} y=${v.trend.xBase} text-anchor="end" fill="#9AA3AB" font-size="11">${v.trend.xLast}</text>`}
+            </svg>
+            <div aria-live="polite" style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding-top:10px;border-top:1px solid #2A2E34">
+              <span style="display:flex;flex-direction:column;gap:2px;min-width:0">
+                <span style="font-size:13px;color:#9AA3AB">${v.trend.selDate}</span>
+                <span style="font-size:15px;font-weight:600">${v.trend.selSet}</span>
+              </span>
+              <span style="flex:none;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums">${v.trend.selValue}</span>
+            </div>
+            ${v.trend.single ? html`<span style="font-size:13px;color:#9AA3AB">Log this exercise again to see a trend line.</span>` : html`<span style="font-size:12px;color:#9AA3AB">Drag across the chart to see each session.</span>`}
+            ${v.trend.isBW ? html`<span style="font-size:12px;color:#9AA3AB;line-height:1.4">Bodyweight moves count your logged body weight plus added load, minus assistance.</span>` : null}
+          </div>
+        ` : null}
         <div style="flex:none;background:#1C1F23;border:1px solid #2C3137;border-radius:16px;padding:14px 16px;display:flex;flex-direction:column;gap:10px">
           <div style="display:flex;flex-direction:column;gap:2px">
             <span style="font-size:17px;font-weight:700">Personal records</span>

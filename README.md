@@ -4,7 +4,7 @@ A fast, offline workout log built for one-handed use between sets.
 
 - **Log**: add exercises by equipment → exercise → variation. Each exercise pre-fills from what you did last time. Steppers or typing for weight and reps, per-set *To failure* / *Tempo* tags, supersets organized by rounds, an automatic rest timer, and PR badges when you beat your best.
 - **Library**: every exercise has its own variations and a primary muscle. Star favorites and drag them into order.
-- **History**: past workouts with full set details and **Repeat this workout**. **Progress** shows sets per muscle for the last 7 days and personal records (estimated 1-rep max).
+- **History**: past workouts with full set details and **Repeat this workout**. **Progress** shows sets per muscle for the last 7 days, a trend chart for any exercise (best estimated 1-rep max or heaviest load each session), and personal records.
 
 ## Your data
 
