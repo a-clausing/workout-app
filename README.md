@@ -10,7 +10,7 @@ A fast, offline workout log built for one-handed use between sets.
 
 Everything is saved on the device in the browser's local storage. Nothing is sent anywhere, and it works with no signal.
 
-Use **History → Progress → Your data → Export backup** now and then. Clearing browser data or switching phones would erase what's stored. **Import backup** restores a file.
+Use **History → Progress → Your data → Export backup** now and then. Clearing browser data or switching phones would erase what's stored. **Import backup** restores a file. **Export workouts (CSV)** downloads every past workout, one row per set, for a spreadsheet.
 
 ## Install on your phone
 
