@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Garage Log</title>
 <meta name="description" content="A fast, offline workout log.">
 <meta name="theme-color" content="#111315">
@@ -21,6 +21,16 @@
 <body>
 <div id="app"></div>
 <noscript>Garage Log needs JavaScript turned on.</noscript>
+<script>
+  // No zooming: block pinch (iOS gesture events + multi-touch). Double-tap zoom is off via CSS touch-action.
+  (function () {
+    var stop = function (e) { e.preventDefault(); };
+    document.addEventListener('gesturestart', stop, { passive: false });
+    document.addEventListener('gesturechange', stop, { passive: false });
+    document.addEventListener('gestureend', stop, { passive: false });
+    document.addEventListener('touchmove', function (e) { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
+  })();
+</script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

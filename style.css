@@ -1,5 +1,6 @@
 :root{--sab:env(safe-area-inset-bottom, 0px);color-scheme:dark}
-html,body{height:100%;overscroll-behavior:none}
+html,body{height:100%;overscroll-behavior:none;touch-action:manipulation}
+*{touch-action:manipulation}
 body{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
 #app{height:100%}
 body{margin:0;background:#111315;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
@@ -17,3 +18,9 @@ button{cursor:pointer;border:0;background:none}
 .num:focus{background:#2A2E34;box-shadow:0 0 0 2px #F2621F}
 a{color:#F2621F}a:hover{color:#FF8A50}
 input{font-family:inherit}
+.titleInput{flex:1;min-width:0;width:100%;height:38px;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;padding:0;font-size:26px;font-weight:700;color:#F2F4F5;outline:none;text-overflow:ellipsis}
+.titleInput::placeholder{color:#F2F4F5;opacity:1}
+.titleInput:focus{border-bottom-color:#F2621F}
+.titleInput:focus::placeholder{color:#6B747D}
+/* Items in scrolling lists keep their full height instead of being squeezed. */
+[style*="overflow-y:auto"] > *{flex-shrink:0}
