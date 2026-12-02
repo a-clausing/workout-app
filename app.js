@@ -143,19 +143,20 @@ class App extends Component {
   }
   exportCsv() {
     // One row per set, oldest workout first, so it opens cleanly in Sheets/Excel/Numbers.
+    // Bodyweight moves: Weight is body weight + added load (blank if no body weight is logged); BW +/- is the added (+) or assisted (−) amount.
     const cell = (x) => {
       const t = x === null || x === undefined ? '' : String(x);
       return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
     };
     const pad = (n) => String(n).padStart(2, '0');
-    const rows = [['Date', 'Time', 'Workout', 'Duration (min)', 'Exercise', 'Equipment', 'Variation', 'Muscle', 'Superset', 'Set', 'Weight (lb)', 'Reps', 'To failure', 'Tempo']];
+    const rows = [['Date', 'Time', 'Workout', 'Duration (min)', 'Exercise', 'Equipment', 'Variation', 'Muscle', 'Superset', 'Set', 'Weight (lb)', 'BW +/- (lb)', 'Reps', 'To failure', 'Tempo']];
     this.state.history.slice().sort((a, b) => a.at - b.at).forEach((h) => {
       const d = new Date(h.at);
       const date = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
       const time = pad(d.getHours()) + ':' + pad(d.getMinutes());
       (h.items || []).forEach((it) => (it.sets || []).forEach((st, i) => {
         rows.push([date, time, h.title, h.mins, it.base, it.equip, (it.vars || []).join(' / '), this.muscleOf(it) || '',
-          it.group || '', i + 1, st.w, st.r, st.fail ? 'Yes' : '', st.tempo ? 'Yes' : '']);
+          it.group || '', i + 1, this.loadOf(it, st.w, h.at), isBW(it) ? Number(st.w) || 0 : '', st.r, st.fail ? 'Yes' : '', st.tempo ? 'Yes' : '']);
       }));
     });
     const name = 'garage-log-workouts-' + new Date().toISOString().slice(0, 10) + '.csv';
