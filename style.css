@@ -24,3 +24,4 @@ input{font-family:inherit}
 .titleInput:focus::placeholder{color:#6B747D}
 /* Items in scrolling lists keep their full height instead of being squeezed. */
 [style*="overflow-y:auto"] > *{flex-shrink:0}
+.pick{width:100%;min-height:48px;border-radius:12px;border:1px solid #3A4048;background:#15181B;color:#E6E9EC;padding:0 40px 0 14px;font:inherit;font-size:16px;font-weight:500;appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239AA3AB' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 14px center;outline-color:#F2621F}
