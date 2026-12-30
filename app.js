@@ -88,7 +88,7 @@ const STORE_KEY = 'garage-log-v1';
 // Replaced with a date + commit id by the GitHub deploy workflow on every push.
 const APP_VERSION = '__BUILD__';
 const VERSION_KEY = 'garage-log-version';
-const PERSIST = ['lib', 'custom', 'favs', 'history', 'items', 'nextId', 'startedAt', 'restDefault', 'restEnd', 'restTotal', 'recents', 'open', 'logDate', 'workoutName', 'editingId', 'editOrig', 'bodyweights'];
+const PERSIST = ['lib', 'custom', 'favs', 'history', 'items', 'nextId', 'startedAt', 'restDefault', 'restEnd', 'restTotal', 'recents', 'open', 'logDate', 'workoutName', 'editingId', 'editOrig', 'bodyweights', 'programs'];
 const nameOf = (e) => e.equip + ' ' + e.base;
 const TITLES = { equip: 'Add exercise', exercise: 'Pick exercise', variation: 'Any variation?' };
 const STEPS = { equip: 'Step 1 of 3 · Equipment', exercise: 'Step 2 of 3', variation: 'Step 3 of 3' };
@@ -110,6 +110,7 @@ class App extends Component {
     this.state.importPending = null; this.state.importError = ''; this.state.persisted = false;
     this.state.updateReady = false; this.state.justUpdated = false;
     this.state.bodyweights = []; this.state.bwInput = '';
+    this.state.programs = []; this.state.pd = null; this.state.libView = 'exercises'; this.state.progOpen = false;
     try {
       const raw = localStorage.getItem(STORE_KEY);
       if (raw) {
@@ -192,7 +193,7 @@ class App extends Component {
   confirmImport() {
     const d = this.state.importPending;
     if (!d) return;
-    const patch = { importPending: null, importError: '', screen: 'workout', ssFor: null, ed: null, histOpen: null };
+    const patch = { importPending: null, importError: '', screen: 'workout', ssFor: null, ed: null, pd: null, histOpen: null };
     PERSIST.forEach((k) => { if (d[k] !== undefined) patch[k] = d[k]; });
     this.setState(patch);
   }
@@ -283,6 +284,13 @@ class App extends Component {
     const arr = this.state.lib[e.equip] || [];
     const x = arr.find((y) => y.name === e.base);
     return x ? x.muscle : null;
+  }
+  // Default workout name: the one or two muscles with the most sets.
+  titleFor(items) {
+    const count = {};
+    items.forEach((it) => { const m = this.muscleOf(it); if (m) count[m] = (count[m] || 0) + it.sets.length; });
+    const top = Object.keys(count).sort((a, b) => count[b] - count[a]).slice(0, 2);
+    return top.length ? top.join(' & ') : 'Workout';
   }
   toggleDone(id, i) {
     const s = this.state;
@@ -480,7 +488,129 @@ class App extends Component {
       this.setState(Object.assign(reset, { ssDraft: s.ssDraft.concat([{ equip: ex.equip, base: ex.base, vars: ex.vars.slice() }]) }));
       return;
     }
+    if (s.target === 'program') {
+      const last = this.findLast(ex);
+      const sets = last ? last.sets.map((x) => ({ w: x.w, r: x.r })) : Array.from({ length: 3 }, () => ({ w: START_W[ex.equip] || 0, r: 10 }));
+      this.updPd(s.pd.items.concat([{ equip: ex.equip, base: ex.base, vars: ex.vars.slice(), group: null, sets: sets }]));
+      this.setState(reset);
+      return;
+    }
     this.setState(Object.assign(reset, { items: s.items.concat([this.mk(ex, s.nextId, null)]), nextId: s.nextId + 1, startedAt: s.startedAt || Date.now() }));
+  }
+  // Programs: saved workouts you can start from the log. A program fixes the exercises, sets, reps and
+  // supersets; weights come from the last time you did each exercise (its own w is only a fallback).
+  // `pd` is the program being edited. Superset members always sit next to each other.
+  updPd(items) { this.setState((st) => ({ pd: Object.assign({}, st.pd, { items: items, dirty: true }) })); }
+  pdBlocks(items) {
+    const out = [];
+    items.forEach((x) => {
+      const b = out[out.length - 1];
+      if (b && x.group && b[0].group === x.group) b.push(x); else out.push([x]);
+    });
+    return out;
+  }
+  // Flattens blocks and re-letters supersets A, B, C… in order. A block of one is a plain exercise.
+  pdFlat(blocks) {
+    let n = 0;
+    return [].concat.apply([], blocks.map((b) => {
+      const g = b.length > 1 ? String.fromCharCode(65 + n++) : null;
+      return b.map((x) => Object.assign({}, x, { group: g }));
+    }));
+  }
+  openPd(p) {
+    const src = p ? p.items : [];
+    const blocks = [], at = {};
+    src.forEach((x) => {
+      const it = { equip: x.equip, base: x.base, vars: x.vars.slice(), sets: x.sets.map((st) => ({ w: st.w, r: st.r })) };
+      if (x.group && at[x.group]) { at[x.group].push(it); return; }
+      const b = [it];
+      if (x.group) at[x.group] = b;
+      blocks.push(b);
+    });
+    this.setState({ pd: { id: p && p.id ? p.id : null, name: p ? p.name : '', items: this.pdFlat(blocks), dirty: false } });
+  }
+  closePd() {
+    if (!this.state.pd.dirty) { this.setState({ pd: null }); return; }
+    this.ask({ title: 'Discard changes?', body: 'What you changed in this program won\'t be saved.', ok: 'Discard', cancel: 'Keep editing', danger: true,
+      action: () => this.setState({ pd: null }) });
+  }
+  pdMove(i, dir) {
+    const items = this.state.pd.items.slice();
+    const j = i + dir;
+    if (j < 0 || j >= items.length) return;
+    if (items[i].group && items[i].group === items[j].group) {
+      const tmp = items[i]; items[i] = items[j]; items[j] = tmp;
+      this.updPd(items);
+      return;
+    }
+    // Leaving a superset's edge moves the whole superset, so a move never changes who is in it.
+    const blocks = this.pdBlocks(items);
+    const a = blocks.findIndex((b) => b.indexOf(items[i]) >= 0);
+    const tmp = blocks[a]; blocks[a] = blocks[a + dir]; blocks[a + dir] = tmp;
+    this.updPd(this.pdFlat(blocks));
+  }
+  // Joins exercise i to the one above it as a superset, or splits them apart there.
+  pdLink(i) {
+    const items = this.state.pd.items;
+    const blocks = this.pdBlocks(items);
+    const a = blocks.findIndex((b) => b.indexOf(items[i]) >= 0);
+    const k = blocks[a].indexOf(items[i]);
+    if (k > 0) blocks.splice(a, 1, blocks[a].slice(0, k), blocks[a].slice(k));
+    else blocks.splice(a - 1, 2, blocks[a - 1].concat(blocks[a]));
+    this.updPd(this.pdFlat(blocks));
+  }
+  pdRemove(i) {
+    const items = this.state.pd.items;
+    this.updPd(this.pdFlat(this.pdBlocks(items).map((b) => b.filter((x) => x !== items[i])).filter((b) => b.length)));
+  }
+  pdSets(i, fn) { this.updPd(this.state.pd.items.map((x, j) => (j === i ? Object.assign({}, x, { sets: fn(x.sets) }) : x))); }
+  savePd() {
+    const s = this.state, d = s.pd;
+    if (!d || !d.items.length) return;
+    const items = d.items.map((x) => Object.assign({}, x, { sets: x.sets.map((st) => ({ w: Number(st.w) || 0, r: Number(st.r) || 10 })) }));
+    const entry = { id: d.id || 'p' + Date.now(), name: d.name.trim() || this.titleFor(items), items: items };
+    const programs = d.id ? s.programs.map((p) => (p.id === d.id ? entry : p)) : s.programs.concat([entry]);
+    const patch = { programs: programs, pd: null };
+    if (s.tab !== 'log') Object.assign(patch, { tab: 'library', libView: 'programs', histOpen: null, histConfirm: false });
+    this.setState(patch);
+  }
+  askDeletePd() {
+    const d = this.state.pd;
+    const p = this.state.programs.find((x) => x.id === d.id);
+    this.ask({ title: 'Delete this program?', body: p.name + ' will be removed. Workouts you did with it stay in History. This can\'t be undone.',
+      ok: 'Delete program', danger: true, action: () => this.setState({ programs: this.state.programs.filter((x) => x.id !== d.id), pd: null }) });
+  }
+  startProgram(p) {
+    const s = this.state;
+    if (s.items.length || s.editingId) {
+      this.ask({ title: s.editingId ? 'Editing a past workout' : 'Workout in progress', body: 'Add the exercises from ' + p.name + ' to the workout that\'s open in Log?',
+        ok: 'Add to it', cancel: 'Cancel', action: () => this.addProgram(p) });
+    } else this.addProgram(p);
+  }
+  // Adds a program's exercises after whatever is already in the log.
+  addProgram(p) {
+    const s = this.state;
+    let id = s.nextId;
+    const used = s.items.map((x) => x.group).filter(Boolean);
+    const letters = {};
+    const news = p.items.map((x) => {
+      if (x.group && !letters[x.group]) {
+        let c = 65;
+        while (used.indexOf(String.fromCharCode(c)) >= 0) c++;
+        letters[x.group] = String.fromCharCode(c);
+        used.push(letters[x.group]);
+      }
+      const it = this.mk(x, id++, x.group ? letters[x.group] : null);
+      const last = this.findLast(x);
+      it.sets = x.sets.map((st, i) => ({ w: last ? last.sets[Math.min(i, last.sets.length - 1)].w : st.w, r: st.r, done: !!s.editingId, fail: false, tempo: false }));
+      return it;
+    });
+    const fresh = !s.items.length && !s.editingId;
+    clearTimeout(this.undoTimer);
+    this.undoTimer = setTimeout(() => this.setState({ undo: null }), 5000);
+    this.setState({ items: s.items.concat(news), nextId: id, startedAt: s.startedAt || Date.now(), tab: 'log', screen: 'workout', query: '',
+      open: fresh ? {} : s.open, workoutName: fresh && !(s.workoutName || '').trim() ? p.name : s.workoutName,
+      undo: { items: s.items, text: p.name + ' added', patch: { startedAt: s.startedAt, workoutName: s.workoutName } } });
   }
   toggleFav(eq, b, vars) {
     const k = (f) => f.equip + '|' + f.base + '|' + f.vars.join(',');
@@ -540,10 +670,12 @@ class App extends Component {
     if (i >= 0 && d.origEq === d.equip) lib[d.equip][i] = entry;
     else { if (i >= 0) lib[d.origEq].splice(i, 1); lib[d.equip].push(entry); }
     const oldKey = d.origEq + '|' + d.origName, newKey = d.equip + '|' + name;
-    const favs = s.favs.map((f) => (d.origName && f.equip === d.origEq && f.base === d.origName
-      ? { equip: d.equip, base: name, vars: f.vars.filter((v) => d.vars.indexOf(v) >= 0) } : f));
+    const renamed = (f) => (d.origName && f.equip === d.origEq && f.base === d.origName
+      ? Object.assign({}, f, { equip: d.equip, base: name, vars: f.vars.filter((v) => d.vars.indexOf(v) >= 0) }) : f);
+    const favs = s.favs.map(renamed);
+    const programs = s.programs.map((p) => Object.assign({}, p, { items: p.items.map(renamed) }));
     const custom = d.origName ? s.custom.map((c) => (c === oldKey ? newKey : c)) : s.custom.concat([newKey]);
-    this.setState({ lib: lib, favs: favs, custom: custom, ed: null, libFilter: d.origName ? s.libFilter : d.equip, libQuery: d.origName ? s.libQuery : '' });
+    this.setState({ lib: lib, favs: favs, programs: programs, custom: custom, ed: null, libFilter: d.origName ? s.libFilter : d.equip, libQuery: d.origName ? s.libQuery : '' });
   }
   deleteEd() {
     const s = this.state, d = s.ed;
@@ -580,13 +712,10 @@ class App extends Component {
     const items = s.items.map((it) => ({ equip: it.equip, base: it.base, vars: it.vars.slice(), group: it.group,
       sets: it.sets.filter((x) => keepAll || x.done).map((x) => ({ w: Number(x.w) || 0, r: Number(x.r) || 0, fail: x.fail, tempo: x.tempo })) }))
       .filter((it) => it.sets.length);
-    const count = {};
-    items.forEach((it) => { const m = this.muscleOf(it); if (m) count[m] = (count[m] || 0) + it.sets.length; });
-    const top = Object.keys(count).sort((a, b) => count[b] - count[a]).slice(0, 2);
     const past = !!s.logDate && s.logDate !== dayKey(Date.now());
     const mins = past ? null : (s.startedAt ? Math.max(1, Math.round((Date.now() - s.startedAt) / 60000)) : 1);
     const at = past ? fromDayKey(s.logDate) : Date.now();
-    const title = (s.workoutName || '').trim() || (top.length ? top.join(' & ') : 'Workout');
+    const title = (s.workoutName || '').trim() || this.titleFor(items);
     if (s.editingId) {
       const o = s.editOrig || { at: Date.now(), mins: null };
       const sameDay = (s.logDate || dayKey(Date.now())) === dayKey(o.at);
@@ -830,7 +959,47 @@ class App extends Component {
       });
     }
     const ssMem = ssItem ?(ssItem.group ? s.items.filter((x) => x.group === ssItem.group) : [ssItem]) : [];
+    const exLines = (its) => its.map((it) => {
+      const mem = it.group ? its.filter((x) => x.group === it.group) : [];
+      return { code: it.group ? it.group + (mem.indexOf(it) + 1) : '', hasCode: !!it.group, name: nameOf(it) + (it.vars.length ? ' (' + it.vars.join(', ') + ')' : '') };
+    });
+    const repsText = (sets) => (sets.every((x) => String(x.r) === String(sets[0].r)) ? String(sets[0].r) : sets.map((x) => x.r).join(', '));
+    const programs = s.programs.map((p) => {
+      const codes = exLines(p.items);
+      return { name: p.name, meta: p.items.length + ' exercise' + (p.items.length === 1 ? '' : 's'),
+        lines: p.items.map((it, i) => Object.assign(codes[i], { detail: it.sets.length + ' × ' + repsText(it.sets) })),
+        startLabel: items.length || s.editingId ? 'Add to log' : 'Start',
+        edit: () => this.openPd(p), start: () => this.startProgram(p), add: () => this.addProgram(p) };
+    });
+    const pd = s.pd;
+    const pdCodes = pd ? exLines(pd.items) : [];
     return {
+      programs: programs, hasPrograms: programs.length > 0, showStart: programs.length > 0 && !s.editingId,
+      libIsEx: s.libView !== 'programs', libIsProg: s.libView === 'programs',
+      showLibEx: go({ libView: 'exercises' }), showLibProg: go({ libView: 'programs' }),
+      progSheet: s.target === 'log' && programs.length > 0, progOpen: s.progOpen, progCount: String(programs.length),
+      toggleProg: () => this.setState({ progOpen: !this.state.progOpen }),
+      newProgram: () => this.openPd(null),
+      hdSaveProgram: () => this.openPd({ name: hd.title, items: hd.items }),
+      pdOpen: !!pd, pdTitle: pd && pd.id ? 'Edit program' : 'New program', pdExisting: !!(pd && pd.id),
+      pdName: pd ? pd.name : '', onPdName: (e) => this.setState({ pd: Object.assign({}, this.state.pd, { name: e.target.value, dirty: true }) }),
+      pdItems: pd ? pd.items.map((it, i) => ({
+        code: pdCodes[i].code, hasCode: pdCodes[i].hasCode, name: nameOf(it), varsText: it.vars.join(' · '), hasVars: it.vars.length > 0,
+        canLink: i > 0, linked: i > 0 && !!it.group && it.group === pd.items[i - 1].group, link: () => this.pdLink(i),
+        first: i === 0, last: i === pd.items.length - 1, up: () => this.pdMove(i, -1), down: () => this.pdMove(i, 1), remove: () => this.pdRemove(i),
+        setCount: String(it.sets.length), reps: repsText(it.sets),
+        setsDown: () => this.pdSets(i, (a) => (a.length > 1 ? a.slice(0, -1) : a)),
+        setsUp: () => this.pdSets(i, (a) => a.concat([Object.assign({}, a[a.length - 1])])),
+        repsDown: () => this.pdSets(i, (a) => a.map((x) => ({ w: x.w, r: Math.max(1, (Number(x.r) || 0) - 1) }))),
+        repsUp: () => this.pdSets(i, (a) => a.map((x) => ({ w: x.w, r: (Number(x.r) || 0) + 1 }))),
+        // One number applies to every set; a list like "8, 8, 6" sets them one by one.
+        onReps: (e) => {
+          const n = e.target.value.split(/[^0-9]+/).filter(Boolean);
+          this.pdSets(i, (a) => a.map((x, j) => ({ w: x.w, r: n.length ? n[Math.min(j, n.length - 1)] : '' })));
+        }
+      })) : [],
+      pdCanSave: !!pd && pd.items.length > 0, savePd: () => this.savePd(), closePd: () => this.closePd(), deletePd: () => this.askDeletePd(),
+      pdAdd: go({ screen: 'equip', query: '', target: 'program', favOpen: false }),
       blocks: blocks, isEmpty: items.length === 0,
       histEmpty: s.history.length === 0, hasSample: s.history.some((h) => String(h.id).indexOf('sample-') === 0),
       loadSample: () => this.setState({ history: mkSample().concat(this.state.history).sort((a, b) => b.at - a.at) }),
@@ -870,8 +1039,8 @@ class App extends Component {
       dragMove: (e) => this.dragMove(e), dragEnd: () => this.dragEnd(),
       swMove: (e) => this.swMove(e), swUp: () => this.swUp(),
       swOutside: (e) => { if (this.state.swKey && !(e.target.closest && e.target.closest('[data-swipe]'))) this.setState({ swKey: null, swDx: 0, swDrag: false }); },
-      undoOpen: !!s.undo && s.tab === 'log', undoText: s.undo ? s.undo.text : '',
-      doUndo: () => { const u = this.state.undo; clearTimeout(this.undoTimer); if (u) this.setState({ items: u.items, undo: null }); },
+      undoOpen: !!s.undo && s.tab === 'log' && s.screen === 'workout', undoText: s.undo ? s.undo.text : '',
+      doUndo: () => { const u = this.state.undo; clearTimeout(this.undoTimer); if (u) this.setState(Object.assign({ items: u.items, undo: null }, u.patch || {})); },
       bwNow: (s.bodyweights || []).length ? s.bodyweights[0].w + ' lb' : '—',
       bwSub: (() => {
         const L = s.bodyweights || [];
@@ -918,7 +1087,7 @@ class App extends Component {
       cAlt: s.confirm ? (s.confirm.alt || '') : '',
       cAltDo: () => { const c = this.state.confirm; this.setState({ confirm: null }); if (c && c.altAction) c.altAction(); },
       libQuery: s.libQuery, onLibSearch: (e) => this.setState({ libQuery: e.target.value }),
-      libCount: libTotal + ' exercises · ' + s.favs.length + ' favorites',
+      libCount: s.libView === 'programs' ? s.programs.length + (s.programs.length === 1 ? ' program' : ' programs') : libTotal + ' exercises · ' + s.favs.length + ' favorites',
       libFilters: ['All', 'Favorites'].concat(Object.keys(s.lib)).map((f) => ({ label: f, on: s.libFilter === f, off: s.libFilter !== f, pick: go({ libFilter: f, favReorder: false }) })),
       libGroups: libGroups, libEmpty: libGroups.length === 0,
       history: s.history.map((h) => {
@@ -937,7 +1106,7 @@ class App extends Component {
       }),
       historyCount: s.history.length + ' workouts · ' + weekHist.length + ' this week',
       edOpen: !!ed, edTitle: ed && ed.origName ? 'Edit exercise' : 'New exercise', edIsExisting: !!(ed && ed.origName),
-      openNew: () => this.openEd(null, null), closeEd: go({ ed: null }),
+      openNew: () => (this.state.libView === 'programs' ? this.openPd(null) : this.openEd(null, null)), closeEd: go({ ed: null }),
       edName: ed ? ed.name : '', onEdName: (e) => this.updEd({ name: e.target.value }),
       edEquipChips: Object.keys(s.lib).map((eq) => ({ label: eq, on: !!ed && ed.equip === eq, off: !(ed && ed.equip === eq), pick: () => this.updEd({ equip: eq }) })),
       edMuscleChips: MUSCLES.map((m) => ({ label: m, on: !!ed && ed.muscle === m, off: !(ed && ed.muscle === m), pick: () => this.updEd({ muscle: m }) })),
@@ -956,7 +1125,7 @@ class App extends Component {
       sheetTitle: s.screen === 'exercise' ? (s.equip || '') : (TITLES[s.screen] || ''), stepLabel: STEPS[s.screen] || '',
       canBack: s.screen === 'exercise' || s.screen === 'variation',
       goBack: () => this.setState(s.screen === 'variation' ? { screen: q ? 'equip' : 'exercise', vars: [] } : { screen: 'equip' }),
-      openSheet: go({ screen: 'equip', query: '', target: 'log', favOpen: false }),
+      openSheet: go({ screen: 'equip', query: '', target: 'log', favOpen: false, progOpen: false }),
       favOpen: s.favOpen, favClosed: !s.favOpen, favCount: String(s.favs.length),
       toggleFav: () => this.setState({ favOpen: !this.state.favOpen }),
       favorites: s.favs.map((f) => ({ label: label(f), varsText: f.vars.join(' · '), hasVars: f.vars.length > 0, pick: () => this.add(f) })), closeSheet: go({ screen: 'workout', vars: [] }),
@@ -970,7 +1139,7 @@ class App extends Component {
       ssAdd: go({ screen: 'equip', query: '', target: 'superset', favOpen: false }),
       cancelSuperset: go({ ssFor: null, ssDraft: [] }),
       saveSuperset: () => this.saveSuperset(),
-      addBtnLabel: s.target === 'superset' ? 'Add to superset' : 'Add to workout',
+      addBtnLabel: s.target === 'superset' ? 'Add to superset' : s.target === 'program' ? 'Add to program' : 'Add to workout',
       query: s.query, onSearch: (e) => this.setState({ query: e.target.value }),
       hasQuery: !!q, noQuery: !q, results: results, noResults: !!q && results.length === 0,
       recents: s.recents.map((r) => ({ label: label(r), varsText: r.vars.join(' · '), hasVars: r.vars.length > 0, pick: () => this.add(r) })),
@@ -988,6 +1157,29 @@ class App extends Component {
     };
   }
 }
+
+// A program in a list. Tapping the text edits it; the button puts it in the log.
+const programCard = (p) => html`
+  <div style="flex:none;width:100%;text-align:left;background:#1C1F23;border:1px solid #2C3137;border-radius:16px;overflow:hidden;display:flex;flex-direction:column">
+    <button onClick=${p.edit} aria-label="Edit ${p.name}" style="width:100%;text-align:left;padding:14px 16px 10px;display:flex;flex-direction:column;gap:10px">
+      <span style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;width:100%">
+        <span style="min-width:0;font-size:18px;font-weight:700;overflow-wrap:anywhere">${p.name}</span>
+        <span style="flex:none;font-size:13px;color:#9AA3AB;font-weight:600">${p.meta} · <span style="color:#F2621F">Edit</span></span>
+      </span>
+      <span style="display:flex;flex-direction:column;gap:6px;width:100%">
+        ${p.lines.map((l) => html`
+          <span style="display:flex;align-items:baseline;gap:8px">
+            ${l.hasCode ? html`<span style="font-size:12px;font-weight:800;color:#F2621F;width:22px;flex:none">${l.code}</span>` : null}
+            <span style="flex:1;min-width:0;font-size:15px">${l.name}</span>
+            <span style="flex:none;font-size:14px;color:#9AA3AB">${l.detail}</span>
+          </span>
+        `)}
+      </span>
+    </button>
+    <div style="padding:4px 12px 12px">
+      <button onClick=${p.start} aria-label="${p.startLabel}: ${p.name}" style="width:100%;min-height:48px;border-radius:12px;background:#F2621F;color:#111315;font-size:16px;font-weight:700">${p.startLabel}</button>
+    </div>
+  </div>`;
 
 App.prototype.render = function () {
   const v = this.renderVals();
@@ -1033,10 +1225,19 @@ App.prototype.render = function () {
   ` : null}
 
   <div onPointerDown=${v.swOutside} style="position:absolute;top:${v.listTop}px;bottom:calc(168px + var(--sab));left:0;right:0;overflow-y:auto;padding:16px 16px 96px;display:flex;flex-direction:column;gap:14px">
-    ${v.isEmpty ? html`
+    ${v.isEmpty && v.showStart ? html`
+      <span style="font-size:12px;color:#9AA3AB;font-weight:600;letter-spacing:.06em;text-transform:uppercase">Start a program</span>
+      ${v.programs.map(programCard)}
+      <button class="chip" style="min-height:48px" onClick=${v.newProgram}>+ New program</button>
+    ` : null}
+    ${v.isEmpty && !v.showStart ? html`
       <div style="margin-top:120px;text-align:center;display:flex;flex-direction:column;gap:8px;align-items:center">
         <div style="font-size:18px;font-weight:600">No exercises yet</div>
         <div style="font-size:15px;color:#9AA3AB;max-width:260px;line-height:1.4">Tap Add Exercise below. Your favorites are one tap away.</div>
+        ${v.isEditing ? null : html`
+          <button class="chip" style="margin-top:16px" onClick=${v.newProgram}>+ New program</button>
+          <div style="font-size:14px;color:#9AA3AB;max-width:260px;line-height:1.4">Save a workout you repeat, then start it here in one tap.</div>
+        `}
       </div>
     ` : null}
     ${(v.blocks || []).map((it) => html`
@@ -1232,6 +1433,21 @@ App.prototype.render = function () {
 
   ${v.isLibrary ? html`
     <div style="position:absolute;top:84px;bottom:calc(${v.contentBottom}px + var(--sab));left:0;right:0;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px">
+      <div role="tablist" style="display:flex;gap:4px;padding:4px;border-radius:14px;background:#1C1F23;border:1px solid #2C3137;flex:none">
+        ${[['Exercises', v.libIsEx, v.showLibEx], ['Programs', v.libIsProg, v.showLibProg]].map((t) => html`
+          <button role="tab" aria-selected=${t[1]} onClick=${t[2]} style="flex:1;min-height:40px;border-radius:10px;font-size:15px;${t[1] ? 'background:#F2621F;color:#111315;font-weight:700' : 'color:#C3C9CF;font-weight:600'}">${t[0]}</button>
+        `)}
+      </div>
+      ${v.libIsProg ? html`
+        ${v.hasPrograms ? v.programs.map(programCard) : html`
+          <div style="text-align:center;padding:48px 12px;display:flex;flex-direction:column;gap:10px;align-items:center">
+            <span style="font-size:18px;font-weight:600">No programs yet</span>
+            <span style="font-size:15px;color:#9AA3AB;line-height:1.4;max-width:290px">Build a workout once and start it from Log in one tap. You can also open a past workout in History and save it as a program.</span>
+            <button class="chip" style="margin-top:8px" onClick=${v.newProgram}>+ New program</button>
+          </div>
+        `}
+      ` : null}
+      ${v.libIsEx ? html`
       <label for="lib-search" style="position:absolute;left:-9999px">Search library</label>
       <input id="lib-search" value=${v.libQuery} onInput=${v.onLibSearch} placeholder="Search library" style="width:100%;height:48px;flex:none;border-radius:12px;border:1px solid #3A4048;background:#1C1F23;padding:0 14px;font-size:16px;outline-color:#F2621F" />
       <div style="display:flex;gap:8px;overflow-x:auto;flex:none;margin:0 -16px;padding:0 16px 4px">
@@ -1288,6 +1504,7 @@ App.prototype.render = function () {
       `)}
       ${v.libEmpty ? html`
         <span style="font-size:15px;color:#9AA3AB;text-align:center;margin-top:24px">No exercises match. Tap + New to add one.</span>
+      ` : null}
       ` : null}
     </div>
   ` : null}
@@ -1540,7 +1757,7 @@ App.prototype.render = function () {
         <div role="alertdialog" aria-label="Confirm delete" style="flex:none;padding:14px 16px calc(14px + var(--sab));border-top:1px solid #5A2A2A;background:#241618;display:flex;flex-direction:column;gap:12px">
           <div style="display:flex;flex-direction:column;gap:4px">
             <span style="font-size:17px;font-weight:700">Delete ${v.edDelName}?</span>
-            <span style="font-size:14px;color:#D2B8B8;line-height:1.4">It will be removed from your library and favorites. Past workouts stay in History. This can't be undone.</span>
+            <span style="font-size:14px;color:#D2B8B8;line-height:1.4">It will be removed from your library and favorites. Past workouts and programs keep it. This can't be undone.</span>
           </div>
           <div style="display:flex;gap:10px">
             <button class="chip" style="flex:1;min-height:56px;border-radius:16px" onClick=${v.cancelDel}>Cancel</button>
@@ -1618,8 +1835,65 @@ App.prototype.render = function () {
               Delete
             </button>
           </div>
+          <button class="chip" style="width:100%;min-height:48px;border-radius:14px" onClick=${v.hdSaveProgram}>Save as program</button>
           <button onClick=${v.hdRepeat} style="width:100%;min-height:56px;border-radius:16px;background:#F2621F;color:#111315;font-size:17px;font-weight:700">Repeat this workout</button>
         ` : null}
+      </div>
+    </div>
+  ` : null}
+
+  ${v.pdOpen ? html`
+    <button aria-label="Close" onClick=${v.closePd} style="position:absolute;inset:0;width:100%;background:rgba(0,0,0,.6)"></button>
+    <div role="dialog" aria-label=${v.pdTitle} style="position:absolute;left:0;right:0;bottom:0;height:min(790px, calc(100dvh - 24px));background:#16191C;border-radius:22px 22px 0 0;border-top:1px solid #2C3137;display:flex;flex-direction:column">
+      <div style="height:64px;flex:none;padding:0 8px 0 18px;display:flex;align-items:center">
+        <span style="flex:1;font-size:19px;font-weight:700">${v.pdTitle}</span>
+        <button aria-label="Close" onClick=${v.closePd} style="width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:#9AA3AB">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+        </button>
+      </div>
+      <div style="flex:1;overflow-y:auto;padding:4px 16px 16px;display:flex;flex-direction:column;gap:10px">
+        <label for="pd-name" style="font-size:12px;color:#9AA3AB;font-weight:600;letter-spacing:.06em;text-transform:uppercase">Name</label>
+        <input id="pd-name" value=${v.pdName} onInput=${v.onPdName} placeholder="e.g. Push day" maxLength="40" enterKeyHint="done" style="width:100%;height:48px;flex:none;border-radius:12px;border:1px solid #3A4048;background:#1C1F23;padding:0 14px;font-size:16px;outline-color:#F2621F" />
+        <span style="font-size:12px;color:#9AA3AB;font-weight:600;letter-spacing:.06em;text-transform:uppercase;margin-top:8px">Exercises</span>
+        ${v.pdItems.map((x) => html`
+          ${x.canLink ? html`<button class=${x.linked ? 'tagOn' : 'tag'} aria-pressed=${x.linked} style="align-self:center" onClick=${x.link}>${x.linked ? 'Superset · tap to split' : '+ Superset these two'}</button>` : null}
+          <div style="background:#1C1F23;border:1px solid ${x.hasCode ? '#F2621F' : '#2C3137'};border-radius:14px;padding:8px 8px 12px 14px;display:flex;flex-direction:column;gap:8px">
+            <div style="display:flex;align-items:center;gap:2px">
+              ${x.hasCode ? html`<span style="font-size:14px;font-weight:800;color:#F2621F;width:28px;flex:none">${x.code}</span>` : null}
+              <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">
+                <span style="font-size:16px;font-weight:600">${x.name}</span>
+                ${x.hasVars ? html`<span style="font-size:13px;color:#F2621F">${x.varsText}</span>` : null}
+              </div>
+              <button aria-label="Move ${x.name} up" disabled=${x.first} onClick=${x.up} style="width:44px;height:44px;flex:none;display:flex;align-items:center;justify-content:center;color:${x.first ? '#3A4048' : '#C3C9CF'}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"></path></svg></button>
+              <button aria-label="Move ${x.name} down" disabled=${x.last} onClick=${x.down} style="width:44px;height:44px;flex:none;display:flex;align-items:center;justify-content:center;color:${x.last ? '#3A4048' : '#C3C9CF'}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg></button>
+              <button aria-label="Remove ${x.name}" onClick=${x.remove} style="width:44px;height:44px;flex:none;display:flex;align-items:center;justify-content:center;color:#9AA3AB"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+            </div>
+            <div style="display:flex;gap:10px;padding-right:6px">
+              <div style="flex:1;min-width:0;display:flex;align-items:center;gap:4px;background:#15181B;border-radius:12px;padding:4px">
+                <button class="step" aria-label="Fewer sets" onClick=${x.setsDown}>−</button>
+                <span style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center">
+                  <span style="height:28px;line-height:28px;font-size:17px;font-weight:700">${x.setCount}</span>
+                  <span style="font-size:11px;color:#9AA3AB;font-weight:500">sets</span>
+                </span>
+                <button class="step" aria-label="More sets" onClick=${x.setsUp}>+</button>
+              </div>
+              <div style="flex:1;min-width:0;display:flex;align-items:center;gap:4px;background:#15181B;border-radius:12px;padding:4px">
+                <button class="step" aria-label="Fewer reps" onClick=${x.repsDown}>−</button>
+                <label style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center">
+                  <input class="num" type="text" inputMode="numeric" aria-label="Reps per set" value=${x.reps} onInput=${x.onReps} onFocus=${v.selectAll} placeholder="0" style=${x.reps.length > 6 ? 'font-size:13px' : ''} />
+                  <span style="font-size:11px;color:#9AA3AB;font-weight:500">reps</span>
+                </label>
+                <button class="step" aria-label="More reps" onClick=${x.repsUp}>+</button>
+              </div>
+            </div>
+          </div>
+        `)}
+        <button onClick=${v.pdAdd} style="min-height:56px;border-radius:14px;border:2px dashed #3A4048;color:#F2621F;font-size:16px;font-weight:600">+ Add exercise</button>
+        <span style="font-size:14px;color:#9AA3AB;line-height:1.4">Weights fill in from the last time you did each exercise.</span>
+      </div>
+      <div style="flex:none;padding:12px 16px calc(14px + var(--sab));border-top:1px solid #22262B;display:flex;gap:10px">
+        ${v.pdExisting ? html`<button onClick=${v.deletePd} style="flex:1;min-height:56px;border-radius:16px;border:1px solid #5A2A2A;color:#FF8A80;font-size:16px;font-weight:600">Delete</button>` : null}
+        <button disabled=${!v.pdCanSave} onClick=${v.savePd} style="flex:2;min-height:56px;border-radius:16px;font-size:17px;font-weight:700;${v.pdCanSave ? 'background:#F2621F;color:#111315' : 'background:#2A2E34;color:#8A939B;cursor:not-allowed'}">Save program</button>
       </div>
     </div>
   ` : null}
@@ -1694,7 +1968,7 @@ App.prototype.render = function () {
       <div style="flex:1;overflow-y:auto;padding:4px 16px 24px;display:flex;flex-direction:column;gap:14px">
         ${v.isEquip ? html`
           <label for="ex-search" style="position:absolute;left:-9999px">Search exercises</label>
-          <input id="ex-search" value=${v.query} onInput=${v.onSearch} placeholder="Search, or pick equipment below" style="width:100%;height:48px;border-radius:12px;border:1px solid #3A4048;background:#1C1F23;padding:0 14px;font-size:16px;outline-color:#F2621F" />
+          <input id="ex-search" value=${v.query} onInput=${v.onSearch} placeholder="Search, or pick equipment below" style="flex:none;width:100%;height:48px;border-radius:12px;border:1px solid #3A4048;background:#1C1F23;padding:0 14px;font-size:16px;outline-color:#F2621F" />
           ${v.hasQuery ? html`
             ${(v.results || []).map((r) => html`
               <button class="listbtn" onClick=${r.pick}>${r.label}</button>
@@ -1704,7 +1978,27 @@ App.prototype.render = function () {
             ` : null}
           ` : null}
           ${v.noQuery ? html`
-            <div style="border-radius:14px;background:#1C1F23;border:1px solid #2C3137;overflow:hidden">
+            ${v.progSheet ? html`
+              <div style="flex:none;border-radius:14px;background:#1C1F23;border:1px solid #2C3137;overflow:hidden">
+                <button onClick=${v.toggleProg} aria-expanded=${v.progOpen} style="width:100%;min-height:56px;padding:0 14px;display:flex;align-items:center;gap:12px;text-align:left">
+                  <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#F2621F" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"></path></svg>
+                  <span style="flex:1;font-size:16px;font-weight:600">Programs</span>
+                  <span style="font-size:13px;color:#9AA3AB">${v.progCount}</span>
+                  <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#9AA3AB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d=${v.progOpen ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'}></path></svg>
+                </button>
+                ${v.progOpen ? html`
+                  <div style="padding:0 8px 8px;display:flex;flex-direction:column;gap:6px">
+                    ${v.programs.map((p) => html`
+                      <button class="listbtn" style="background:#15181B" onClick=${p.add}>
+                        <span>${p.name}</span>
+                        <span style="font-size:13px;color:#9AA3AB">${p.meta}</span>
+                      </button>
+                    `)}
+                  </div>
+                ` : null}
+              </div>
+            ` : null}
+            <div style="flex:none;border-radius:14px;background:#1C1F23;border:1px solid #2C3137;overflow:hidden">
               <button onClick=${v.toggleFav} aria-expanded=${v.favOpen} style="width:100%;min-height:56px;padding:0 14px;display:flex;align-items:center;gap:12px;text-align:left">
                 <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="#F2621F" stroke="#F2621F" stroke-width="1.5" stroke-linejoin="round"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"></path></svg>
                 <span style="flex:1;font-size:16px;font-weight:600">Favorites</span>
